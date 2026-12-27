@@ -405,3 +405,72 @@
   min-width: 150px;
   direction: ltr;
 }
+
+/* Golden Era & Historical Presidents Archive */
+.p4-golden-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  margin-bottom: 14px;
+  background: linear-gradient(135deg, rgba(240, 198, 95, 0.2), rgba(16, 185, 129, 0.1), var(--bg-soft));
+  border: 1px solid rgba(240, 198, 95, 0.65);
+  box-shadow: 0 8px 24px rgba(212, 165, 58, 0.14);
+}
+.p4-golden-title {
+  font-size: 1.02rem;
+  font-weight: 900;
+  color: var(--gold-bright);
+}
+.p4-pres-item.golden {
+  border-color: rgba(240, 198, 95, 0.78);
+  background: linear-gradient(135deg, rgba(240, 198, 95, 0.18), var(--bg-soft));
+}
+.p4-pres-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.p4-pres-editor {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid rgba(212, 165, 58, 0.45);
+  margin-top: 8px;
+  width: 100%;
+}
+.p4-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(212, 165, 58, 0.48);
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--gold-bright);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.p4-ai-btn:hover {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: var(--gold);
+}
+.p4-pres-note {
+  font-size: 0.79rem;
+  color: var(--text);
+  margin-top: 5px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border-right: 3px solid var(--gold);
+  line-height: 1.5;
+}
+

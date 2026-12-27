@@ -12,10 +12,13 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-const IRAQ_ID = (process.env.IRAQ_COUNTRY_ID || "683ddd2c24b5a2e114af15c3").trim();
-const NEWS_PROC = (process.env.WARERA_NEWS_PROC || "article.getArticlesPaginated").trim();
+const RAW_IRAQ_ID = (process.env.IRAQ_COUNTRY_ID || "").trim();
+const IRAQ_ID = /^[a-f0-9]{24}$/i.test(RAW_IRAQ_ID) ? RAW_IRAQ_ID : "683ddd2c24b5a2e114af15c3";
+const RAW_NEWS_PROC = (process.env.WARERA_NEWS_PROC || "").trim();
+const NEWS_PROC = /^article\.[a-zA-Z0-9_]+$/.test(RAW_NEWS_PROC) ? RAW_NEWS_PROC : "article.getArticlesPaginated";
 const VALID_TYPES = new Set(["last", "daily", "weekly", "top"]);
-const VALID_SCOPES = new Set(["ar", "iraq", "all"]);
+const VALID_SCOPES = new Set(["ar", "iraq", "en", "guides", "all"]);
+const VALID_CATS = new Set(["news", "military", "economy", "election", "stats", "entertainment", "begging", "other", "guide", "politics", "official", "giveaway"]);
 const TTL_MS = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 60;
@@ -27,7 +30,7 @@ function stripHtml(html: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/(p|h1|h2|h3|h4|li|div|tr)>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
@@ -75,14 +78,50 @@ async function getIraqUserIds(headers: Record<string, string>): Promise<string[]
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
+  const headers = upstreamHeaders(pickKey(req));
+
+  // Optional single full article lookup via article.getArticleById
+  const articleId = (sp.get("articleId") || "").trim();
+  if (articleId && /^[a-f0-9]{24}$/i.test(articleId)) {
+    const ck = `p4:article:${articleId}`;
+    const hit = cacheGet<AnyObj>(ck);
+    if (hit) return Response.json(hit);
+    try {
+      const r = await fetchWithTimeout(
+        `${WARERA_TRPC}/article.getArticleById?input=${encodeURIComponent(JSON.stringify({ articleId }))}`,
+        { headers },
+        15000,
+      );
+      if (!r.ok) return Response.json({ error: "تعذّر جلب المقال الكامل." }, { status: 502 });
+      const a = (await r.json())?.result?.data;
+      if (!a?._id) return Response.json({ error: "المقال غير موجود." }, { status: 404 });
+      const out = {
+        id: a._id,
+        title: String(a.title || "(بدون عنوان)").trim(),
+        content: stripHtml(a.content || a.body || ""),
+        language: a.language || "—",
+        category: a.category || "news",
+        createdAt: a.publishedAt || a.createdAt || null,
+        likes: Number(a.stats?.likes ?? a.likes ?? 0),
+        url: `https://app.warera.io/article/${encodeURIComponent(a._id)}`,
+      };
+      cacheSet(ck, out, 15 * 60 * 1000);
+      return Response.json(out);
+    } catch (e) {
+      return Response.json({ error: "تعذّر الاتصال بخادم WarEra", details: String(e) }, { status: 502 });
+    }
+  }
+
   const rawScope = sp.get("scope") || "ar";
   const scope = VALID_SCOPES.has(rawScope) ? rawScope : "ar";
   const rawType = sp.get("type") || "last";
   const type = VALID_TYPES.has(rawType) ? rawType : "last";
+  const rawCat = (sp.get("category") || "").trim();
+  const category = VALID_CATS.has(rawCat) ? rawCat : "";
   const limit = Math.max(1, Math.min(Number(sp.get("limit") || DEFAULT_LIMIT) || DEFAULT_LIMIT, MAX_LIMIT));
   const forceRefresh = sp.get("refresh") === "1";
 
-  const cacheKey = `p4:news:${NEWS_PROC}:${scope}:${type}:${limit}`;
+  const cacheKey = `p4:news:${NEWS_PROC}:${scope}:${type}:${category || "any"}:${limit}`;
   if (!forceRefresh) {
     const cached = cacheGet<AnyObj>(cacheKey);
     if (cached) {
@@ -92,10 +131,13 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const headers = upstreamHeaders(pickKey(req));
   const input: AnyObj = { limit, type };
   if (scope === "ar") {
     input.languages = ["ar"];
+  } else if (scope === "en") {
+    input.languages = ["en"];
+  } else if (scope === "guides") {
+    input.categories = ["guide"];
   } else if (scope === "iraq") {
     const uids = await getIraqUserIds(headers);
     if (uids.length) {
@@ -103,6 +145,9 @@ export async function GET(req: NextRequest) {
     } else {
       input.languages = ["ar"];
     }
+  }
+  if (category && scope !== "guides") {
+    input.categories = [category];
   }
 
   const url = `${WARERA_TRPC}/${NEWS_PROC}?input=${encodeURIComponent(JSON.stringify(input))}`;
@@ -138,7 +183,6 @@ export async function GET(req: NextRequest) {
     const raw = json?.result?.data;
     const list: AnyObj[] = Array.isArray(raw) ? raw : raw?.items || [];
 
-    // Enrich authors with batched user.getUserLite (cached 10m)
     const authorIds = [...new Set(list.map((n) => n?.author).filter((x): x is string => typeof x === "string" && /^[a-f0-9]{24}$/i.test(x)))];
     const authorsMap = new Map<string, AnyObj>();
     const missingAuthors: string[] = [];
@@ -194,7 +238,7 @@ export async function GET(req: NextRequest) {
           countryCode: country?.code || null,
           countryName: country?.name || null,
           isIraq: author?.country === IRAQ_ID,
-          likes: Number(n.stats?.likes ?? n.stats?.upvotes ?? 0),
+          likes: Number(n.stats?.likes ?? n.stats?.upvotes ?? n.likes ?? 0),
           views: Number(n.stats?.views ?? 0),
           comments: Number(n.stats?.comments ?? 0),
           imageUrl: extractFirstImage(n.content || ""),
@@ -207,6 +251,7 @@ export async function GET(req: NextRequest) {
       count: items.length,
       scope,
       type,
+      category: category || null,
       proc: NEWS_PROC,
       fetchedAt: Date.now(),
     };

@@ -34,11 +34,11 @@
 
   const QUICK_PROMPTS = [
     "لخّص وضع العراق الآن وأعطني أهم 3 أولويات.",
+    "رشّح لي أفضل كايد اقتصادي من مقالات WarEra واشرحه بالعراقي.",
     "اكتب لي إعلان ديسكورد عاجل وجاهز للنسخ لتوجيه المقاتلين اليوم.",
     "ما أفضل استثمار للشركات العراقية حالياً حسب أسعار السوق؟",
     "ما أقرب مورد استراتيجي للتوسع وكيف نتعامل مع المخابئ؟",
     "كيف نرفع نشاط اللاعبين الجدد ونمنع أخطاء توزيع المهارات؟",
-    "أعطني خطة لتحسين جاهزية الحبوب (Buff) والعمل اليومي.",
   ];
 
   function loadChat() {
@@ -73,11 +73,19 @@
       toolBonusPct: 10,
     },
     advisorOpen: false,
-    advisorTab: "ai", // ai | brief
+    advisorTab: "ai", // ai | guides | brief
     aiMessages: loadChat(),
     aiLoading: false,
     aiErr: "",
-    aiStatus: null, // { configured, model }
+    aiStatus: null, // { configured, model, guidesCount, pricesLoaded }
+    guidesList: [],
+    guidesLoading: false,
+    guidesErr: "",
+    guideStyle: "auto", // auto | iraqi | fusha | summary
+    guideResult: null, // { title, url, detectedLanguage, operation, reply }
+    guideTranslating: false,
+    guidePasteTitle: "",
+    guidePasteText: "",
     simpleMode: localStorage.getItem(MODE_KEY) === "1",
     helpers: {
       showToast: (m) => alert(m),
@@ -335,6 +343,77 @@
     }
   }
 
+  async function loadGuides(force) {
+    if (p3.guidesLoading || (p3.guidesList.length && !force)) return;
+    p3.guidesLoading = true;
+    p3.guidesErr = "";
+    if (p3.advisorOpen) renderAdvisorDrawer();
+    try {
+      const r = await fetch("/api/ai-advisor?guides=1");
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+      p3.aiStatus = {
+        configured: Boolean(data.configured),
+        model: data.model,
+        guidesCount: data.guidesCount || (data.guides || []).length,
+        pricesLoaded: Boolean(data.pricesLoaded),
+        lastLearnedAt: data.lastLearnedAt || Date.now(),
+      };
+      p3.guidesList = Array.isArray(data.guides) ? data.guides : [];
+    } catch (e) {
+      p3.guidesErr = e.message || String(e);
+    } finally {
+      p3.guidesLoading = false;
+      if (p3.advisorOpen) renderAdvisorDrawer();
+    }
+  }
+
+  async function translateGuide({ articleId, title, text, style }) {
+    if (p3.guideTranslating) return;
+    p3.advisorOpen = true;
+    p3.advisorTab = "guides";
+    p3.guideTranslating = true;
+    p3.guidesErr = "";
+    p3.guideResult = { title: title || "جاري تحميل المقال...", reply: "", loading: true };
+    renderAdvisorDrawer();
+
+    try {
+      const res = await fetch("/api/ai-advisor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "translate_guide",
+          articleId: articleId || undefined,
+          title: title || undefined,
+          text: text || undefined,
+          style: style || p3.guideStyle || "auto",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.reply) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      p3.guideResult = {
+        title: data.title || title || "مقال مترجم",
+        url: data.url || null,
+        detectedLanguage: data.detectedLanguage || "en",
+        operation: data.operation || "translate",
+        reply: data.reply,
+        cached: Boolean(data.cached),
+      };
+    } catch (e) {
+      p3.guideResult = null;
+      p3.guidesErr = e.message || String(e);
+    } finally {
+      p3.guideTranslating = false;
+      if (p3.advisorOpen) {
+        renderAdvisorDrawer();
+        const body = document.querySelector("#p3-advisor-overlay .p3-drawer-body");
+        if (body) body.scrollTop = 0;
+      }
+    }
+  }
+
   async function sendAiMessage(text) {
     const msg = String(text || "").trim();
     if (!msg || p3.aiLoading) return;
@@ -444,9 +523,14 @@
       el.addEventListener("click", (e) => { if (e.target === el) { p3.advisorOpen = false; renderAdvisorDrawer(); } });
     }
 
+    const brainPill = p3.aiStatus?.configured
+      ? `<div class="p3-brain-pill"><span>🧠 مرتبط بـ <strong>${p3.aiStatus.guidesCount || 0}</strong> دليل ومقال من WarEra + أسعار السوق الحية</span><button type="button" class="p3-msg-copy" id="p3-go-guides">📚 الأدلة</button></div>`
+      : "";
+
     const aiView = `
       <div class="p3-drawer-body">
-        ${p3.aiStatus && !p3.aiStatus.configured ? `<div class="p3-msg err">⚠️ <strong>مفتاح الذكاء الاصطناعي غير مضبوط بعد على الخادم.</strong><br>أضف <code>GEMINI_API_KEY</code> في متغيرات بيئة Vercel أو في <strong>Settings &gt; Secrets</strong> لتفعيل المحادثة الحية. (يمكنك استخدام تبويب <strong>التقرير الفوري</strong> أدناه الآن.)</div>` : ""}
+        ${p3.aiStatus && !p3.aiStatus.configured ? `<div class="p3-msg err">⚠️ <strong>مفتاح الذكاء الاصطناعي غير مضبوط بعد على الخادم.</strong><br>أضف <code>GEMINI_API_KEY</code> في متغيرات بيئة Vercel لتفعيل المحادثة الحية وترجمة المقالات. (يمكنك استخدام تبويب <strong>التقرير الفوري</strong> الآن.)</div>` : ""}
+        ${brainPill}
         <div class="p3-quick-prompts">
           ${QUICK_PROMPTS.map((qp, idx) => `<button type="button" class="p3-qp" data-p3-qp="${idx}">${esc(qp.split("،")[0].slice(0, 34))}${qp.length > 34 ? "…" : ""}</button>`).join("")}
         </div>
@@ -461,15 +545,83 @@
                 <div>${formatSafeText(m.text)}</div>
               </div>
             `).join("")
-            : `<div class="p2-note" style="margin:0;text-align:center">👋 أهلاً بك! اسألني أي سؤال عن وضع العراق في WarEra — أنا أقرأ أرقامك الحية (الجبهات، الاقتصاد، التوسع، الحكومة، والموارد) وأكتب لك خططاً وإعلانات ديسكورد جاهزة.</div>`}
-          ${p3.aiLoading ? `<div class="p3-msg assistant"><div class="p3-msg-head"><span>🤖 المستشار الذكي</span></div><div>جاري التحليل من البيانات الحية...</div></div>` : ""}
+            : `<div class="p2-note" style="margin:0;text-align:center">👋 أهلاً بك! اسألني عن وضع العراق أو الاقتصاد أو الجبهات — أنا أتعلّم تلقائياً من أدلة ومقالات WarEra وأسعار السوق الحية، وأقدر أترجم أي كايد إنجليزي أو أعرّق أي مقال عربي!</div>`}
+          ${p3.aiLoading ? `<div class="p3-msg assistant"><div class="p3-msg-head"><span>🤖 المستشار الذكي</span></div><div>جاري التحليل من البيانات الحية وأدلة WarEra...</div></div>` : ""}
           ${p3.aiErr ? `<div class="p3-msg err">⚠️ ${esc(p3.aiErr)}</div>` : ""}
         </div>
       </div>
       <form class="p3-chat-form" id="p3-ai-form">
-        <textarea class="p3-chat-input" id="p3-ai-input" rows="1" placeholder="اكتب سؤالك عن العراق أو الجبهات أو الاقتصاد..." ${p3.aiLoading ? "disabled" : ""}></textarea>
+        <textarea class="p3-chat-input" id="p3-ai-input" rows="1" placeholder="اسأل عن العراق، الاقتصاد، أو اطلب شرح كايد..." ${p3.aiLoading ? "disabled" : ""}></textarea>
         <button type="submit" class="p3-send-btn" ${p3.aiLoading ? "disabled" : ""}>إرسال</button>
       </form>
+    `;
+
+    if (p3.advisorTab === "guides" && !p3.guidesList.length && !p3.guidesLoading && !p3.guidesErr) {
+      loadGuides(false);
+    }
+
+    const guidesView = `
+      <div class="p3-drawer-body">
+        <div class="p2-note" style="margin:0">اختر أي دليل/مقال من WarEra — إذا كان <strong>إنجليزي يترجمه للعربي</strong> وإذا كان <strong>عربي يعرّقه ويلخّصه</strong> مع ربط النصيحة بوضع العراق وأسعار السوق الحية!</div>
+        <div class="p3-style-row">
+          <button type="button" class="p3-style-chip ${p3.guideStyle === "auto" ? "active" : ""}" data-p3-style="auto">✨ تلقائي ذكي</button>
+          <button type="button" class="p3-style-chip ${p3.guideStyle === "iraqi" ? "active" : ""}" data-p3-style="iraqi">🇮🇶 باللهجة العراقية</button>
+          <button type="button" class="p3-style-chip ${p3.guideStyle === "fusha" ? "active" : ""}" data-p3-style="fusha">📘 فصحى منظّمة</button>
+          <button type="button" class="p3-style-chip ${p3.guideStyle === "summary" ? "active" : ""}" data-p3-style="summary">⚡ خلاصة سريعة</button>
+        </div>
+
+        ${p3.guidesErr ? `<div class="p3-msg err">⚠️ ${esc(p3.guidesErr)}</div>` : ""}
+
+        ${p3.guideResult ? `
+          <div class="p3-msg assistant">
+            <div class="p3-msg-head">
+              <span>${p3.guideResult.loading ? "⏳ جاري جلب المقال الكامل وتحليله..." : p3.guideResult.operation === "iraqify" ? "🇮🇶 تعريق وشرح مقال عربي" : "🇬🇧 ← 🇮🇶 ترجمة وتعريق دليل"}</span>
+              ${!p3.guideResult.loading && p3.guideResult.reply ? `
+                <div style="display:flex;gap:5px">
+                  <button type="button" class="p3-msg-copy" id="p3-guide-copy">📋 نسخ لديسكورد</button>
+                  <button type="button" class="p3-msg-copy" id="p3-guide-close">إخفاء</button>
+                </div>
+              ` : ""}
+            </div>
+            <div style="font-weight:800;color:var(--gold-bright);margin-bottom:6px">${esc(p3.guideResult.title)}</div>
+            ${p3.guideResult.loading
+              ? `<div>انتظر لحظات — جاري قراءة النص الكامل وتطبيق الأسلوب المختار...</div>`
+              : `<div>${formatSafeText(p3.guideResult.reply)}</div>
+                 ${p3.guideResult.url ? `<div style="margin-top:8px"><a href="${esc(p3.guideResult.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-size:0.78rem;font-weight:700">فتح المقال الأصلي في WarEra ↗</a></div>` : ""}`}
+          </div>
+        ` : ""}
+
+        <div class="p3-paste-box">
+          <div style="font-size:0.8rem;font-weight:800;color:var(--gold-bright)">📝 أو الصق أي مقال / كايد للترجمة والتعريق</div>
+          <input id="p3-paste-title" type="text" placeholder="عنوان المقال (اختياري)" value="${esc(p3.guidePasteTitle)}" />
+          <textarea id="p3-paste-text" rows="2" placeholder="الصق النص الإنجليزي أو العربي هنا...">${esc(p3.guidePasteText)}</textarea>
+          <button type="button" class="p3-send-btn" id="p3-paste-go" style="padding:7px 12px;align-self:flex-start" ${p3.guideTranslating ? "disabled" : ""}>🤖 ترجم / عرّق الآن</button>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px">
+          <span style="font-size:0.8rem;font-weight:800;color:var(--text-muted)">📚 أشهر الأدلة والمقالات الحية (WarEra)</span>
+          <button type="button" class="p3-msg-copy" id="p3-guides-refresh">↻ تحديث القائمة</button>
+        </div>
+        ${p3.guidesLoading
+          ? `<div class="p2-note" style="margin:0;text-align:center">جاري جلب أفضل الأدلة من WarEra...</div>`
+          : p3.guidesList.length
+            ? p3.guidesList.map((g) => `
+              <div class="p3-guide-item">
+                <div class="p3-guide-top">
+                  <span>${g.language === "ar" ? "🇮🇶 عربي" : `🌐 ${esc(String(g.language || "en").toUpperCase())}`} · 👍 ${fmt(g.likes)}</span>
+                  <a href="${esc(g.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);text-decoration:none">الأصلي ↗</a>
+                </div>
+                <div class="p3-guide-title">${esc(g.title)}</div>
+                ${g.preview ? `<div class="p3-guide-prev">${esc(g.preview)}…</div>` : ""}
+                <div class="p3-guide-actions">
+                  <button type="button" class="p3-msg-copy" style="border-color:rgba(212,165,58,0.5);color:var(--gold-bright)" data-p3-tr-id="${esc(g.id)}" data-p3-tr-title="${esc(g.title)}" ${p3.guideTranslating ? "disabled" : ""}>
+                    ${g.language === "ar" ? "🇮🇶 عرّق ولخّص" : "🤖 ترجم وعرّق"}
+                  </button>
+                </div>
+              </div>
+            `).join("")
+            : `<div class="p2-note" style="margin:0;text-align:center">لا توجد أدلة محمّلة حالياً — اضغط «تحديث القائمة».</div>`}
+      </div>
     `;
 
     const brief = buildAdvisorBrief();
@@ -495,15 +647,17 @@
           </div>
         </div>
         <div class="p3-drawer-tabs">
-          <button type="button" class="p3-dtab ${p3.advisorTab === "ai" ? "active" : ""}" data-p3-dtab="ai">💬 محادثة الذكاء الاصطناعي</button>
-          <button type="button" class="p3-dtab ${p3.advisorTab === "brief" ? "active" : ""}" data-p3-dtab="brief">⚡ التقرير الفوري</button>
+          <button type="button" class="p3-dtab ${p3.advisorTab === "ai" ? "active" : ""}" data-p3-dtab="ai">💬 محادثة</button>
+          <button type="button" class="p3-dtab ${p3.advisorTab === "guides" ? "active" : ""}" data-p3-dtab="guides">📚 الأدلة والترجمة</button>
+          <button type="button" class="p3-dtab ${p3.advisorTab === "brief" ? "active" : ""}" data-p3-dtab="brief">⚡ التقرير</button>
         </div>
-        ${p3.advisorTab === "ai" ? aiView : briefView}
+        ${p3.advisorTab === "ai" ? aiView : p3.advisorTab === "guides" ? guidesView : briefView}
       </div>
     `;
 
     el.querySelector("#p3-adv-close")?.addEventListener("click", () => { p3.advisorOpen = false; renderAdvisorDrawer(); });
     el.querySelector("#p3-ai-clear")?.addEventListener("click", () => { p3.aiMessages = []; p3.aiErr = ""; saveChat([]); renderAdvisorDrawer(); });
+    el.querySelector("#p3-go-guides")?.addEventListener("click", () => { p3.advisorTab = "guides"; renderAdvisorDrawer(); });
     el.querySelectorAll("[data-p3-dtab]").forEach((b) =>
       b.addEventListener("click", () => { p3.advisorTab = b.dataset.p3Dtab; renderAdvisorDrawer(); }),
     );
@@ -517,6 +671,31 @@
         if (m) copyText(m.text);
       }),
     );
+
+    // Guides translator bindings
+    el.querySelectorAll("[data-p3-style]").forEach((b) =>
+      b.addEventListener("click", () => { p3.guideStyle = b.dataset.p3Style; renderAdvisorDrawer(); }),
+    );
+    el.querySelector("#p3-guides-refresh")?.addEventListener("click", () => loadGuides(true));
+    el.querySelector("#p3-guide-copy")?.addEventListener("click", () => {
+      if (p3.guideResult?.reply) copyText(p3.guideResult.reply);
+    });
+    el.querySelector("#p3-guide-close")?.addEventListener("click", () => { p3.guideResult = null; renderAdvisorDrawer(); });
+    el.querySelectorAll("[data-p3-tr-id]").forEach((b) =>
+      b.addEventListener("click", () => {
+        translateGuide({ articleId: b.dataset.p3TrId, title: b.dataset.p3TrTitle, style: p3.guideStyle });
+      }),
+    );
+    const pasteTitleEl = el.querySelector("#p3-paste-title");
+    const pasteTextEl = el.querySelector("#p3-paste-text");
+    pasteTitleEl?.addEventListener("input", () => { p3.guidePasteTitle = pasteTitleEl.value; });
+    pasteTextEl?.addEventListener("input", () => { p3.guidePasteText = pasteTextEl.value; });
+    el.querySelector("#p3-paste-go")?.addEventListener("click", () => {
+      const txt = (pasteTextEl?.value || p3.guidePasteText || "").trim();
+      const ttl = (pasteTitleEl?.value || p3.guidePasteTitle || "").trim();
+      if (txt.length < 15) return toast("الصق نص المقال أولاً (15 حرفاً على الأقل).");
+      translateGuide({ title: ttl, text: txt, style: p3.guideStyle });
+    });
 
     const form = el.querySelector("#p3-ai-form");
     const inp = el.querySelector("#p3-ai-input");
@@ -614,5 +793,6 @@
     bindEvents,
     openAdvisor: (tab) => { if (tab) p3.advisorTab = tab; p3.advisorOpen = true; renderAdvisorDrawer(); },
     refreshAdvisor: () => { if (p3.advisorOpen && p3.advisorTab === "brief") renderAdvisorDrawer(); },
+    translateArticle: ({ articleId, title, text, style }) => translateGuide({ articleId, title, text, style }),
   };
 })();

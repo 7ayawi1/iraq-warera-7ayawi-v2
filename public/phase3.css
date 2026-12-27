@@ -259,3 +259,109 @@ html.simple-mode .nav-tab[data-tab="api"] {
   background: rgba(212, 165, 58, 0.18);
   color: var(--gold-bright);
 }
+
+/* AI Guides Translator & Knowledge Badge */
+.p3-brain-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.p3-guide-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.14s ease;
+}
+.p3-guide-item:hover {
+  border-color: rgba(212, 165, 58, 0.5);
+}
+.p3-guide-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.p3-guide-title {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--gold-bright);
+  line-height: 1.4;
+}
+.p3-guide-prev {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.p3-guide-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 2px;
+}
+.p3-style-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.p3-style-chip {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.p3-style-chip.active {
+  background: rgba(212, 165, 58, 0.18);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+.p3-paste-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px dashed var(--border);
+}
+.p3-paste-box textarea,
+.p3-paste-box input {
+  width: 100%;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elev);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+.p3-paste-box textarea:focus,
+.p3-paste-box input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
