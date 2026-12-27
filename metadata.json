@@ -1,0 +1,6 @@
+{
+  "name": "Iraq WarEra (7ayawi)",
+  "description": "منصة WarEra العربية الخاصة بجمهورية العراق، تحالف P.A.S.T.A.، والدول الحليفة — تطوير 7ayawi",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

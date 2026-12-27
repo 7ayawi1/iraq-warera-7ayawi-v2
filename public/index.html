@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ar" dir="rtl" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#07120e" />
+    <link rel="icon" type="image/jpeg" href="/iraq-emblem.jpg" />
+    <link rel="apple-touch-icon" href="/iraq-emblem.jpg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>موقع العراق — منصة WarEra للعراق والحلفاء والتحالف | المطور 7ayawi</title>
+    <meta name="description" content="موقع العراق الرسمي لإحصائيات لعبة WarEra: العراق فقط، تحالف P.A.S.T.A.، الدول الحليفة، المتبرعون بصورهم، النخبة واللاعبون، الحكومة والأحزاب، المناطق والمعارك. تطوير 7ayawi." />
+    <meta name="author" content="7ayawi" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css?v=3" />
+    <link rel="stylesheet" href="/phase1.css?v=3" />
+    <link rel="stylesheet" href="/phase2.css?v=2" />
+    <link rel="stylesheet" href="/phase3.css?v=1" />
+    <link rel="stylesheet" href="/phase4.css?v=1" />
+    <link rel="stylesheet" href="/media.css?v=1" />
+  </head>
+  <body>
+    <!-- Welcome Modal (inspired by attached screenshot, rebranded to Iraq & 7ayawi) -->
+    <div id="welcome-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <div class="modal-card">
+        <button id="welcome-close" class="modal-close" type="button" aria-label="إغلاق">×</button>
+        <div class="modal-brand">
+          <img src="/iraq-emblem.jpg" alt="شعار موقع العراق" class="modal-logo" />
+          <div>
+            <h2 id="welcome-title">مرحباً بك في <span class="gold-text">موقع العراق</span></h2>
+            <p class="modal-sub">منصة WarEra الخاصة بالعراق، تحالف P.A.S.T.A.، والدول الحليفة — المطور <span class="mono dev-inline">7ayawi</span></p>
+          </div>
+        </div>
+        <p class="modal-desc">أدخل اسمك في اللعبة ليتم تحميل ملفك الشخصي وإظهار صورتك الحقيقية في أعلى التطبيق.</p>
+        <form id="welcome-form" class="welcome-form">
+          <input id="welcome-input" type="text" placeholder="مثال: ahmed_adnan أو Jack88" autocomplete="off" />
+          <button type="submit" class="btn-primary">فتح ملفي</button>
+        </form>
+        <div id="welcome-feedback" class="welcome-feedback"></div>
+        <div class="modal-quick">
+          <span>اختيار سريع:</span>
+          <button type="button" class="quick-chip" data-pick="ahmed_adnan">ahmed_adnan</button>
+          <button type="button" class="quick-chip" data-pick="Jack88">Jack88</button>
+          <button type="button" class="quick-chip" id="welcome-skip">تصفح كزائر</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Header -->
+    <header class="site-header">
+      <div class="header-inner">
+        <a href="#overview" class="brand" id="brand-home">
+          <img src="/iraq-emblem.jpg" alt="شعار موقع العراق" class="brand-logo" />
+          <div class="brand-text">
+            <span class="brand-title">موقع العراق</span>
+            <span class="brand-sub">WarEra · P.A.S.T.A. · <strong class="dev-mark">المطور 7ayawi</strong></span>
+          </div>
+        </a>
+
+        <div class="header-actions">
+          <button id="p2-open-search" class="p2-search-trigger" type="button" title="بحث سريع (Ctrl+K)">
+            <span>🔍</span>
+            <span class="btn-label">بحث</span>
+            <span class="p2-kbd">Ctrl+K</span>
+          </button>
+
+          <button id="p2-open-watch" class="icon-btn p2-watch-btn" type="button" title="قائمة المتابعة" aria-label="قائمة المتابعة">
+            <span style="font-size:1rem;line-height:1">★</span>
+            <span id="p2-watch-count" class="p2-watch-dot hidden">0</span>
+          </button>
+
+          <button id="p3-mode-toggle" class="icon-btn p3-mode-btn" type="button" title="تبديل الوضع المبسّط / المتقدّم">
+            <span>⚡</span>
+            <span class="btn-label">وضع متقدّم</span>
+          </button>
+
+          <button id="profile-chip" class="profile-chip" type="button" title="تغيير اللاعب أو عرض الملف">
+            <span class="profile-avatar-wrap" id="header-avatar-wrap">
+              <img src="https://flagcdn.com/w80/iq.png" alt="العراق" id="header-avatar" />
+            </span>
+            <span class="profile-label" id="header-profile-name">سجّل اسمك</span>
+          </button>
+
+          <button id="refresh-btn" class="icon-btn" type="button" title="تحديث البيانات المباشرة من API WarEra">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span class="btn-label">تحديث</span>
+          </button>
+
+          <button id="theme-btn" class="icon-btn" type="button" title="تبديل المظهر الفاتح/الداكن" aria-label="تبديل المظهر">
+            <svg id="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary Navigation Tabs -->
+      <nav class="main-nav" aria-label="التنقل الرئيسي">
+        <div class="nav-inner">
+          <button class="nav-tab active" data-tab="overview" type="button">الرئيسية</button>
+          <button class="nav-tab" data-tab="donors" type="button">المتبرعون <span class="tab-count" id="count-donors">40</span></button>
+          <button class="nav-tab" data-tab="players" type="button">اللاعبون <span class="tab-count" id="count-players">0</span></button>
+          <button class="nav-tab" data-tab="readiness" type="button">الجاهزية والوحدات</button>
+          <button class="nav-tab" data-tab="radar" type="button">رادار اللوت</button>
+          <button class="nav-tab" data-tab="newcomers" type="button">مدقق الجدد</button>
+          <button class="nav-tab" data-tab="versus" type="button">المواجهات VS</button>
+          <button class="nav-tab" data-tab="strategy" type="button">التوسع والموارد</button>
+          <button class="nav-tab" data-tab="analytics" type="button">التحليلات والمشاهير</button>
+          <button class="nav-tab" data-tab="sim" type="button">المحاكي والاقتصاد</button>
+          <button class="nav-tab" data-tab="phase4" type="button">الأخبار والشركات</button>
+          <button class="nav-tab" data-tab="gov" type="button">القيادة والأحزاب</button>
+          <button class="nav-tab" data-tab="alliance" type="button">التحالف والحلفاء</button>
+          <button class="nav-tab" data-tab="regions" type="button">المناطق والمعارك</button>
+          <button class="nav-tab" data-tab="api" type="button">بوابة API</button>
+        </div>
+      </nav>
+    </header>
+
+    <!-- Status Strip -->
+    <div class="status-strip">
+      <div class="status-inner">
+        <span class="status-item"><img src="https://flagcdn.com/w40/iq.png" alt="Iraq" class="flag-xs" /> النطاق الحصري: <strong>جمهورية العراق + تحالف P.A.S.T.A. + الدول الحليفة</strong></span>
+        <span class="status-item" id="sync-status">جاري تحميل بيانات العراق...</span>
+      </div>
+    </div>
+
+    <!-- Main App Container -->
+    <main id="app-main" class="container">
+      <div class="loading-box" id="loading-state">
+        <div class="spinner"></div>
+        <p>جاري استيراد بيانات العراق والتحالف والمتبرعين بصورهم...</p>
+      </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <img src="/iraq-emblem.jpg" alt="شعار العراق" class="footer-logo" />
+          <div>
+            <strong>موقع العراق — منصة WarEra العربية</strong>
+            <p>مخصص حصرياً لجمهورية العراق، تحالف <span class="mono">P.A.S.T.A.</span>، والدول الحليفة فقط.</p>
+          </div>
+        </div>
+        <div class="footer-meta">
+          <span class="dev-badge">تطوير وبرمجة: <strong>7ayawi</strong></span>
+          <span class="footer-source">البيانات مباشرة من <span class="mono">api2.warera.io/trpc</span></span>
+        </div>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+    <script src="/phase1.js?v=3" defer></script>
+    <script src="/phase2.js?v=5" defer></script>
+    <script src="/phase3.js?v=2" defer></script>
+    <script src="/phase4.js?v=1" defer></script>
+    <script src="/media.js?v=2" defer></script>
+    <script src="/app.js?v=7" defer></script>
+  </body>
+</html>

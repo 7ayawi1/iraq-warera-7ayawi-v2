@@ -1,0 +1,975 @@
+(function () {
+  const state = {
+    data: null,
+    tab: "overview",
+    allianceSub: "pasta",
+    donorSearch: "",
+    donorSort: "amount",
+    playerSearch: "",
+    playerSort: "weeklyDmg",
+    countrySearch: "",
+    userProfile: null,
+  };
+
+  const COUNTRY_AR = {
+    iq: "العراق", it: "إيطاليا", in: "الهند", tn: "تونس", lb: "لبنان",
+    lv: "لاتفيا", sa: "السعودية", pg: "بابوا غينيا الجديدة", er: "إريتريا",
+    si: "سلوفينيا", li: "ليختنشتاين", ae: "الإمارات", om: "عُمان", bh: "البحرين",
+    af: "أفغانستان", pr: "بورتوريكو", ee: "إستونيا", mn: "منغوليا",
+    ps: "فلسطين", co: "كولومبيا", jp: "اليابان", td: "تشاد", cm: "الكاميرون",
+    cg: "الكونغو", be: "بلجيكا", sl: "سيراليون", za: "جنوب أفريقيا",
+    ma: "المغرب", dk: "الدنمارك", lt: "ليتوانيا", hr: "كرواتيا", mt: "مالطا",
+    hu: "المجر", fj: "فيجي", lr: "ليبيريا", az: "أذربيجان", tr: "تركيا",
+    bg: "بلغاريا", nl: "هولندا", ls: "ليسوتو", sd: "السودان", ph: "الفلبين",
+    fr: "فرنسا", gr: "اليونان", us: "الولايات المتحدة", il: "إسرائيل",
+    md: "مولدوفا", ve: "فنزويلا", ir: "إيران", am: "أرمينيا", so: "الصومال",
+    mv: "المالديف", sy: "سوريا", kw: "الكويت", eg: "مصر", pk: "باكستان",
+  };
+
+  const MINISTER_AR = {
+    minOfDefense: "وزير الدفاع",
+    minOfEconomy: "وزير الاقتصاد",
+    minOfForeignAffairs: "وزير الخارجية",
+    minOfInterior: "وزير الداخلية",
+    minOfEducation: "وزير التعليم",
+    advisor: "مستشار حكومي",
+  };
+
+  const TIER_AR = {
+    diamond: "ماسي", platinum: "بلاتيني", gold: "ذهبي", silver: "فضي",
+    bronze: "برونزي", master: "أسطوري", iron: "حديدي",
+  };
+
+  const REGION_AR = {
+    "Baghdad": "بغداد (العاصمة)",
+    "Northern Iraq": "شمال العراق",
+    "Southern Iraq": "جنوب العراق",
+    "Al Anbar": "الأنبار",
+    "Gulf Region": "إقليم الخليج",
+    "Western Iran": "غرب إيران (أراضٍ محررة)",
+  };
+
+  const RESOURCES_REFS = [
+    { title: "WarEraProjects / TRPC", url: "https://github.com/WarEraProjects/TRPC", desc: "عميل TypeScript الرسمي غير التابع للعبة مع التجميع التلقائي وإعادة المحاولة." },
+    { title: "majimawrks / warera-fetch", url: "https://github.com/majimawrks/warera-fetch", desc: "أداة CLI لجلب بيانات WarEra بصيغة JSON مباشرة من الـ API." },
+    { title: "Hattorius / War-Era-Gateway", url: "https://github.com/Hattorius/War-Era-Gateway", desc: "بوابة التخزين المؤقت وتجميع الطلبات (تم تطبيق فكرة الـ TTL Cache محلياً)." },
+    { title: "WarEraAPI (Python Docs)", url: "https://wareraapi.readthedocs.io/en/latest/", desc: "توثيق عميل بايثون ونماذج البيانات والأحداث والمعاملات." },
+    { title: "WarEra API Community Docs", url: "https://majimawrks.github.io/warera-api-docs/#/", desc: "التوثيق المجتمعي الكامل لجميع نقاط نهاية tRPC وهياكل الاستجابة." },
+    { title: "WarEra Live Game", url: "https://app.warera.io/", desc: "اللعبة الرسمية WarEra." },
+    { title: "warera.tools Hub", url: "https://warera.tools/", desc: "دليل جميع أدوات ومشاريع مجتمع WarEra." },
+  ];
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  const fmtShort = (n) => {
+    const v = Number(n || 0);
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
+    if (v >= 1e6) return (v / 1e6).toFixed(2) + "M";
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + "K";
+    return v.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  };
+  const cname = (c) => COUNTRY_AR[String(c?.code || "").toLowerCase()] || c?.name || "—";
+  const flagUrl = (code) => `https://flagcdn.com/w80/${String(code || "iq").toLowerCase()}.png`;
+  const proxyImg = (url) => (url && /^https:\/\//i.test(url) ? `/api/img-proxy?url=${encodeURIComponent(url)}` : "");
+
+  function initialsSvg(name) {
+    const ch = esc((String(name || "IQ").trim()[0] || "I").toUpperCase());
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14533b"/><stop offset="1" stop-color="#0b1f18"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#f0c65f" font-family="sans-serif" font-size="34" font-weight="800">${ch}</text></svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  function avatarHtml(person, size = "avatar-md", showDot = true) {
+    const name = person?.username || "IQ";
+    const fb = initialsSvg(name);
+    const src = person?.avatarUrl ? proxyImg(person.avatarUrl) : fb;
+    const dot = showDot
+      ? `<span class="online-dot ${person?.isActive ? "" : "offline-dot"}" title="${person?.isActive ? "نشط" : "غير متصل"}"></span>`
+      : "";
+    return `<span class="avatar-wrap"><img class="avatar ${size}" src="${src}" alt="${esc(name)}" loading="lazy" onerror="this.onerror=null;this.src='${fb}'" />${dot}</span>`;
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+  }
+
+  function updateHeaderProfile() {
+    const p = state.userProfile;
+    const img = document.getElementById("header-avatar");
+    const label = document.getElementById("header-profile-name");
+    if (p && p.username) {
+      const fb = initialsSvg(p.username);
+      img.onerror = () => { img.onerror = null; img.src = fb; };
+      img.src = p.avatarUrl ? proxyImg(p.avatarUrl) : fb;
+      img.alt = p.username;
+      label.textContent = p.username;
+    } else {
+      img.src = flagUrl("iq");
+      label.textContent = "سجّل اسمك";
+    }
+  }
+
+  async function findAndSetUser(rawName) {
+    const q = String(rawName || "").trim();
+    if (!q) return { ok: false, msg: "اكتب اسم اللاعب أولاً." };
+    const low = q.toLowerCase();
+
+    // 1. Check loaded Iraq donors & players first (instant, zero API cost)
+    const localPool = [...(state.data?.donors || []), ...(state.data?.players || [])];
+    const localHit = localPool.find((u) => String(u.username || "").toLowerCase() === low)
+      || localPool.find((u) => String(u.username || "").toLowerCase().includes(low));
+    if (localHit) {
+      state.userProfile = { _id: localHit.userId || localHit._id, username: localHit.username, avatarUrl: localHit.avatarUrl };
+      localStorage.setItem("iraq_warera_profile", JSON.stringify(state.userProfile));
+      updateHeaderProfile();
+      return { ok: true, msg: `أهلاً بك يا ${localHit.username}! تم تحميل صورتك وملفك.` };
+    }
+
+    // 2. Fallback to live WarEra tRPC search
+    try {
+      const res = await fetch(`/api/trpc/search.searchAnything?input=${encodeURIComponent(JSON.stringify({ searchText: q }))}`);
+      const json = await res.json();
+      const ids = json?.result?.data?.userIds || [];
+      if (ids.length) {
+        const uRes = await fetch(`/api/trpc/user.getUserLite?input=${encodeURIComponent(JSON.stringify({ userId: ids[0] }))}`);
+        const uJson = await uRes.json();
+        const u = uJson?.result?.data;
+        if (u?.username) {
+          state.userProfile = { _id: u._id, username: u.username, avatarUrl: u.avatarUrl };
+          localStorage.setItem("iraq_warera_profile", JSON.stringify(state.userProfile));
+          updateHeaderProfile();
+          return { ok: true, msg: `أهلاً بك يا ${u.username}! تم جلب صورتك مباشرة من WarEra.` };
+        }
+      }
+    } catch {}
+
+    return { ok: false, msg: "لم يتم العثور على هذا الاسم. جرب ahmed_adnan أو Jack88." };
+  }
+
+  function renderOverview() {
+    const d = state.data;
+    const iq = d.iraq;
+    const rk = iq.rankings || {};
+    const topDonors = d.donors.slice(0, 5);
+    const topPlayers = d.players.slice(0, 5);
+    const pres = d.government?.president;
+    const vp = d.government?.vicePresident;
+
+    return `
+      <section class="hero">
+        <div>
+          <div class="hero-badge-row">
+            <span class="chip gold"><img src="${flagUrl("iq")}" class="flag-xs" alt="العراق" /> العراق فقط</span>
+            <span class="chip emerald">تحالف ${esc(d.alliance.name)} (${d.alliance.memberCount} دولة)</span>
+            <span class="chip">المطور 7ayawi</span>
+          </div>
+          <h1>موقع العراق — قيادة <span class="gold-text">WarEra</span> والتحالف</h1>
+          <p>
+            منصة عربية متخصصة ومحدثة مباشرة من <span class="mono">api2.warera.io</span> لمتابعة قوة العراق، المتبرعين للخزينة بصورهم الحقيقية،
+            أداء اللاعبين والنخبة، الحكومة والأحزاب، تحالف <strong class="gold-text">${esc(d.alliance.name)}</strong> والدول الحليفة فقط.
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn-primary" data-go="donors">عرض المتبرعين وصورهم</button>
+            <button type="button" class="btn-secondary" data-go="alliance">التحالف والدول الحليفة</button>
+            ${iq.discordUrl ? `<a class="btn-secondary" href="${esc(iq.discordUrl)}" target="_blank" rel="noopener">ديسكورد العراق</a>` : ""}
+          </div>
+        </div>
+        <div class="hero-emblem-panel">
+          <img src="/iraq-emblem.jpg" alt="شعار العراق" class="hero-emblem-img" />
+          <div class="hero-emblem-stats">
+            <div class="mini-stat"><strong>#${rk.countryActivePopulation?.rank || "—"}</strong><span>السكان النشطون</span></div>
+            <div class="mini-stat"><strong>#${rk.countryDevelopment?.rank || "—"}</strong><span>التطوير العالمي</span></div>
+            <div class="mini-stat"><strong>#${rk.countryWealth?.rank || "—"}</strong><span>الثروة العالمية</span></div>
+          </div>
+          <span class="chip gold">المورد الاستراتيجي: اليورانيوم (Uranium)</span>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">إجمالي السكان النشطين</div>
+          <div class="kpi-value emerald-text">${fmt(rk.countryActivePopulation?.value || iq.currentPopulation)}</div>
+          <div class="kpi-sub">المرتبة #${rk.countryActivePopulation?.rank || "—"} عالمياً (${TIER_AR[rk.countryActivePopulation?.tier] || "ماسي"})</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">مستوى التطوير</div>
+          <div class="kpi-value gold-text">${fmt(iq.currentDevelopment)}</div>
+          <div class="kpi-sub">المرتبة #${rk.countryDevelopment?.rank || "—"} · الأساسي ${fmt(iq.coreDevelopment)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">داميج الأسبوع</div>
+          <div class="kpi-value">${fmtShort(rk.weeklyCountryDamages?.value)}</div>
+          <div class="kpi-sub">الإجمالي: ${fmtShort(rk.countryDamages?.value)} (#${rk.countryDamages?.rank || "—"})</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">تبرعات أفضل 40 بطلاً</div>
+          <div class="kpi-value gold-text">${fmtShort(d.stats.totalDonatedTop40)}</div>
+          <div class="kpi-sub">${d.stats.donorsWithAvatars} متبرع بصورة حقيقية</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">الدخل اليومي والخزينة</div>
+          <div class="kpi-value emerald-text">${fmt(iq.income?.total)}</div>
+          <div class="kpi-sub">الضرائب: دخل ${iq.taxes?.income ?? 0}% · سوق ${iq.taxes?.market ?? 0}%</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">قوة تحالف ${esc(d.alliance.name)}</div>
+          <div class="kpi-value">${fmtShort(d.stats.allianceTotalDev)}</div>
+          <div class="kpi-sub">${d.alliance.memberCount} دولة · ${d.allies.length} حليف</div>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>أبرز المتبرعين للخزينة</h3>
+            <button type="button" class="quick-chip" data-go="donors">عرض الكل (${d.donors.length})</button>
+          </div>
+          <div class="person-list">
+            ${topDonors.map((dn, i) => `
+              <div class="person-row">
+                <div class="person-main">
+                  <span class="mono gold-text" style="width:22px;font-weight:800">#${i + 1}</span>
+                  ${avatarHtml(dn, "avatar-md")}
+                  <div class="person-info">
+                    <div class="person-name">${esc(dn.username)}</div>
+                    <div class="person-sub">المستوى ${dn.level} · داميج كلي ${fmtShort(dn.totalDmg)}</div>
+                  </div>
+                </div>
+                <div class="person-val">
+                  <strong>${fmt(dn.amount)}</strong>
+                  <span>عملة</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>نخبة المقاتلين والقيادة</h3>
+            <button type="button" class="quick-chip" data-go="players">كل اللاعبين (${d.players.length})</button>
+          </div>
+          <div class="person-list">
+            ${pres ? `
+              <div class="person-row" style="border-color: var(--border)">
+                <div class="person-main">
+                  ${avatarHtml(pres, "avatar-md")}
+                  <div class="person-info">
+                    <div class="person-name">${esc(pres.username)} <span class="chip gold" style="padding:1px 7px;font-size:0.66rem">الرئيس</span></div>
+                    <div class="person-sub">المستوى ${pres.level} · رتبة ${pres.militaryRank ?? 0}</div>
+                  </div>
+                </div>
+                <div class="person-val">
+                  <strong>${fmtShort(pres.rankings?.weeklyUserDamages?.value || 0)}</strong>
+                  <span>داميج أسبوعي</span>
+                </div>
+              </div>` : ""}
+            ${vp ? `
+              <div class="person-row">
+                <div class="person-main">
+                  ${avatarHtml(vp, "avatar-md")}
+                  <div class="person-info">
+                    <div class="person-name">${esc(vp.username)} <span class="chip emerald" style="padding:1px 7px;font-size:0.66rem">نائب الرئيس</span></div>
+                    <div class="person-sub">المستوى ${vp.level} · رتبة ${vp.militaryRank ?? 0}</div>
+                  </div>
+                </div>
+                <div class="person-val">
+                  <strong>${fmtShort(vp.rankings?.weeklyUserDamages?.value || 0)}</strong>
+                  <span>داميج أسبوعي</span>
+                </div>
+              </div>` : ""}
+            ${topPlayers.filter((p) => p._id !== pres?._id && p._id !== vp?._id).slice(0, 3).map((p) => `
+              <div class="person-row">
+                <div class="person-main">
+                  ${avatarHtml(p, "avatar-md")}
+                  <div class="person-info">
+                    <div class="person-name">${esc(p.username)}</div>
+                    <div class="person-sub">المستوى ${p.level} · داميج كلي ${fmtShort(p.rankings?.userDamages?.value || 0)}</div>
+                  </div>
+                </div>
+                <div class="person-val">
+                  <strong>${fmtShort(p.rankings?.weeklyUserDamages?.value || 0)}</strong>
+                  <span>داميج أسبوعي</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderDonors() {
+    const all = [...state.data.donors];
+    const maxAmt = Math.max(...all.map((d) => d.amount || 0), 1);
+    const total = all.reduce((s, d) => s + (d.amount || 0), 0) || 1;
+    const q = state.donorSearch.trim().toLowerCase();
+
+    let rows = all.filter((d) => !q || String(d.username).toLowerCase().includes(q));
+    if (state.donorSort === "amount") rows.sort((a, b) => b.amount - a.amount);
+    else if (state.donorSort === "dmg") rows.sort((a, b) => (b.totalDmg || 0) - (a.totalDmg || 0));
+    else if (state.donorSort === "level") rows.sort((a, b) => (b.level || 0) - (a.level || 0));
+
+    const podium = all.slice(0, 3);
+
+    return `
+      <div class="section-head">
+        <div>
+          <h2>لوحة شرف المتبرعين للخزينة العراقية</h2>
+          <p>${state.data.stats.donorsWithAvatars} متبرع من أصل ${all.length} بصورهم الحقيقية من WarEra · الإجمالي ${fmt(total)} عملة</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-secondary" id="go-donor-dmg">📈 التبرعات vs الدامج</button>
+          <button type="button" class="btn-secondary" id="go-nondonors">غير المتبرعين (أسبوع/شهر)</button>
+          <button type="button" class="btn-secondary" id="copy-donors-discord">نسخ قائمة ديسكورد</button>
+        </div>
+      </div>
+
+      <div class="podium">
+        ${podium.map((dn, idx) => `
+          <div class="podium-card rank-${idx + 1}">
+            <span class="rank-medal">#${idx + 1}</span>
+            ${avatarHtml(dn, "avatar-xl")}
+            <div class="podium-name">${esc(dn.username)}</div>
+            <div class="podium-amount">${fmt(dn.amount)}</div>
+            <div class="podium-meta">المستوى ${dn.level} · نسبة ${((dn.amount / total) * 100).toFixed(1)}%</div>
+          </div>
+        `).join("")}
+      </div>
+
+      <div class="controls">
+        <input id="donor-search" class="search-input" type="search" placeholder="ابحث باسم المتبرع..." value="${esc(state.donorSearch)}" />
+        <select id="donor-sort" class="select-input">
+          <option value="amount" ${state.donorSort === "amount" ? "selected" : ""}>الترتيب حسب المبلغ</option>
+          <option value="dmg" ${state.donorSort === "dmg" ? "selected" : ""}>الترتيب حسب الداميج</option>
+          <option value="level" ${state.donorSort === "level" ? "selected" : ""}>الترتيب حسب المستوى</option>
+        </select>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>المتبرع</th>
+              <th>المستوى</th>
+              <th>المبلغ المتبرع به</th>
+              <th>الحصة</th>
+              <th>الداميج الكلي</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map((dn, i) => `
+              <tr>
+                <td class="mono gold-text" style="font-weight:800">${i + 1}</td>
+                <td>
+                  <div class="person-main">
+                    ${avatarHtml(dn, "avatar-sm")}
+                    <div>
+                      <div class="person-name">${esc(dn.username)}</div>
+                      <div class="person-sub">${dn.isActive ? "نشط حالياً" : "غير متصل"} · <img src="${flagUrl(dn.countryCode)}" class="flag-xs" style="vertical-align:middle" alt="" /></div>
+                    </div>
+                  </div>
+                </td>
+                <td class="mono">${dn.level}</td>
+                <td>
+                  <strong class="mono gold-text">${fmt(dn.amount)}</strong>
+                  <div class="bar-track"><div class="bar-fill" style="width:${Math.max(4, (dn.amount / maxAmt) * 100)}%"></div></div>
+                </td>
+                <td class="mono">${((dn.amount / total) * 100).toFixed(1)}%</td>
+                <td class="mono">${fmtShort(dn.totalDmg)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderPlayers() {
+    const q = state.playerSearch.trim().toLowerCase();
+    let list = state.data.players.filter((p) => !q || String(p.username).toLowerCase().includes(q));
+    if (state.playerSort === "weeklyDmg") list.sort((a, b) => (b.rankings?.weeklyUserDamages?.value || 0) - (a.rankings?.weeklyUserDamages?.value || 0));
+    else if (state.playerSort === "totalDmg") list.sort((a, b) => (b.rankings?.userDamages?.value || 0) - (a.rankings?.userDamages?.value || 0));
+    else if (state.playerSort === "wealth") list.sort((a, b) => (b.rankings?.userWealth?.value || 0) - (a.rankings?.userWealth?.value || 0));
+    else if (state.playerSort === "level") list.sort((a, b) => (b.level || 0) - (a.level || 0));
+
+    return `
+      <div class="section-head">
+        <div>
+          <h2>لاعبو العراق والنخبة</h2>
+          <p>${state.data.stats.playersWithAvatars} لاعباً بصورهم الحقيقية · تم دمج قادة الحكومة والأحزاب والمتبرعين والوافدين الجدد</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <input id="player-search" class="search-input" type="search" placeholder="ابحث باسم اللاعب..." value="${esc(state.playerSearch)}" />
+        <select id="player-sort" class="select-input">
+          <option value="weeklyDmg" ${state.playerSort === "weeklyDmg" ? "selected" : ""}>داميج الأسبوع</option>
+          <option value="totalDmg" ${state.playerSort === "totalDmg" ? "selected" : ""}>الداميج الكلي</option>
+          <option value="wealth" ${state.playerSort === "wealth" ? "selected" : ""}>الثروة</option>
+          <option value="level" ${state.playerSort === "level" ? "selected" : ""}>المستوى</option>
+        </select>
+      </div>
+
+      <div class="grid-auto">
+        ${list.map((p, idx) => `
+          <article class="card-item">
+            <div class="card-top">
+              ${avatarHtml(p, "avatar-md")}
+              <div style="min-width:0;flex:1">
+                <div class="card-title">${esc(p.username)}</div>
+                <div class="card-subtitle">#${idx + 1} · مستوى ${p.level} · رتبة ${p.militaryRank ?? 0}</div>
+              </div>
+              <span class="chip ${p.isActive ? "emerald" : ""}" style="font-size:0.68rem">${p.isActive ? "نشط" : "خامل"}</span>
+            </div>
+            <div class="stat-pair">
+              <div class="stat-box"><span>داميج الأسبوع</span><strong>${fmtShort(p.rankings?.weeklyUserDamages?.value || 0)}</strong></div>
+              <div class="stat-box"><span>الداميج الكلي</span><strong>${fmtShort(p.rankings?.userDamages?.value || 0)}</strong></div>
+              <div class="stat-box"><span>الثروة</span><strong class="gold-text">${fmtShort(p.rankings?.userWealth?.value || 0)}</strong></div>
+              <div class="stat-box"><span>البونتي</span><strong>${fmtShort(p.rankings?.userBounty?.value || 0)}</strong></div>
+            </div>
+            <div style="margin-top:8px;display:flex;justify-content:flex-end">
+              <button type="button" class="p1-btn xs gold" data-open-card="${esc(p._id)}">🖼 بطاقة PNG لديسكورد</button>
+            </div>
+          </article>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  function renderGov() {
+    const g = state.data.government;
+    const leaders = [
+      g.president ? { label: "رئيس الجمهورية", profile: g.president, accent: "gold" } : null,
+      g.vicePresident ? { label: "نائب الرئيس", profile: g.vicePresident, accent: "emerald" } : null,
+    ].filter(Boolean);
+
+    return `
+      <div class="section-head">
+        <div>
+          <h2>القيادة والحكومة العراقية</h2>
+          <p>الرئيس، الوزراء، أعضاء الكونغرس (${g.congressMembers.length})، والأحزاب السياسية (${state.data.parties.length})</p>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:20px">
+        ${leaders.map((l) => `
+          <div class="panel" style="display:flex;align-items:center;gap:16px;border-color:var(--border)">
+            ${avatarHtml(l.profile, "avatar-lg")}
+            <div>
+              <span class="chip ${l.accent}">${l.label}</span>
+              <h3 style="margin-top:6px;font-size:1.2rem">${esc(l.profile.username)}</h3>
+              <p style="font-size:0.8rem;color:var(--text-muted)">المستوى ${l.profile.level} · داميج الأسبوع ${fmtShort(l.profile.rankings?.weeklyUserDamages?.value || 0)}</p>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <h3 style="margin-bottom:12px">الوزراء والمسؤولون (${g.ministers.length})</h3>
+      <div class="grid-3" style="margin-bottom:24px">
+        ${g.ministers.map((m) => `
+          <div class="card-item">
+            <div class="card-top">
+              ${avatarHtml(m.profile || { username: "Minister" }, "avatar-md")}
+              <div>
+                <div class="card-title">${esc(m.profile?.username || "وزير")}</div>
+                <div class="card-subtitle">${esc(m.customTitle || MINISTER_AR[m.title] || m.title)}</div>
+              </div>
+            </div>
+            <div class="stat-pair">
+              <div class="stat-box"><span>المستوى</span><strong>${m.profile?.level ?? "—"}</strong></div>
+              <div class="stat-box"><span>الصلاحيات</span><strong>${Array.isArray(m.rights) ? m.rights.length : 0}</strong></div>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <h3 style="margin-bottom:12px">أعضاء الكونغرس (${g.congressMembers.length})</h3>
+      <div class="grid-auto" style="margin-bottom:24px">
+        ${g.congressMembers.map((cm) => `
+          <div class="person-row">
+            <div class="person-main">
+              ${avatarHtml(cm, "avatar-sm")}
+              <div class="person-info">
+                <div class="person-name">${esc(cm.username)}</div>
+                <div class="person-sub">مستوى ${cm.level} · رتبة ${cm.militaryRank ?? 0}</div>
+              </div>
+            </div>
+            <div class="person-val">
+              <strong>${fmtShort(cm.rankings?.weeklyUserDamages?.value || 0)}</strong>
+              <span>داميج</span>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <h3 style="margin-bottom:12px">الأحزاب السياسية العراقية (${state.data.parties.length})</h3>
+      <div class="grid-auto">
+        ${state.data.parties.map((p) => `
+          <article class="card-item" style="${p.isRuling ? "border-color:var(--gold)" : ""}">
+            <div class="card-top">
+              ${avatarHtml(p.leader || { username: p.name }, "avatar-md", false)}
+              <div style="min-width:0;flex:1">
+                <div class="card-title">${esc(p.name)}</div>
+                <div class="card-subtitle">القائد: ${esc(p.leader?.username || "—")}</div>
+              </div>
+              ${p.isRuling ? `<span class="chip gold" style="font-size:0.68rem">الحاكم</span>` : ""}
+            </div>
+          </article>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  function renderAlliance() {
+    const d = state.data;
+    const sub = state.allianceSub;
+    const q = state.countrySearch.trim().toLowerCase();
+    const sets = {
+      pasta: { label: `تحالف ${d.alliance.name}`, items: d.alliance.members, badge: "عضو تحالف" },
+      allies: { label: "الدول الحليفة", items: d.allies, badge: "حليف رسمي" },
+      pacts: { label: "الدفاع المشترك", items: d.defensivePacts, badge: "اتفاق دفاع" },
+      wars: { label: "دول في حالة حرب", items: d.warsWith, badge: "خصم حالي" },
+    };
+    const active = sets[sub] || sets.pasta;
+    const list = active.items.filter((c) => !q || cname(c).toLowerCase().includes(q) || String(c.name).toLowerCase().includes(q));
+
+    return `
+      <div class="section-head">
+        <div>
+          <h2>التحالف (<span class="gold-text">${esc(d.alliance.name)}</span>) والدول الحليفة</h2>
+          <p>عرض حصري للعراق وأعضاء التحالف (${d.alliance.memberCount}) والحلفاء (${d.allies.length}) واتفاقيات الدفاع المشترك (${d.defensivePacts.length})</p>
+        </div>
+      </div>
+
+      <div class="subtabs">
+        <button type="button" class="subtab ${sub === "pasta" ? "active" : ""}" data-sub="pasta">تحالف ${esc(d.alliance.name)} (${d.alliance.memberCount})</button>
+        <button type="button" class="subtab ${sub === "allies" ? "active" : ""}" data-sub="allies">الدول الحليفة (${d.allies.length})</button>
+        <button type="button" class="subtab ${sub === "pacts" ? "active" : ""}" data-sub="pacts">دفاع مشترك (${d.defensivePacts.length})</button>
+        <button type="button" class="subtab ${sub === "wars" ? "active" : ""}" data-sub="wars">حروب نشطة (${d.warsWith.length})</button>
+      </div>
+
+      <div class="controls">
+        <input id="country-search" class="search-input" type="search" placeholder="ابحث باسم الدولة..." value="${esc(state.countrySearch)}" />
+      </div>
+
+      <div class="grid-auto">
+        ${list.map((c) => {
+          const isIq = c.code === "iq";
+          return `
+            <article class="card-item" style="${isIq ? "border-color:var(--gold)" : sub === "wars" ? "border-color:rgba(217,72,72,0.35)" : ""}">
+              <div class="card-top">
+                <img src="${flagUrl(c.code)}" alt="${esc(c.name)}" class="flag-md" loading="lazy" />
+                <div style="min-width:0;flex:1">
+                  <div class="card-title">${esc(cname(c))}</div>
+                  <div class="card-subtitle">${esc(c.name)} · <span class="mono">${esc(String(c.code || "").toUpperCase())}</span></div>
+                </div>
+                <span class="chip ${sub === "wars" ? "crimson" : isIq ? "gold" : "emerald"}" style="font-size:0.66rem">${isIq ? "العراق" : active.badge}</span>
+              </div>
+              <div class="stat-pair">
+                <div class="stat-box"><span>التطوير</span><strong class="gold-text">${fmt(c.currentDevelopment)}</strong></div>
+                <div class="stat-box"><span>السكان</span><strong>${fmt(c.currentPopulation)}</strong></div>
+                <div class="stat-box"><span>داميج الأسبوع</span><strong>${fmtShort(c.rankings?.weeklyCountryDamages?.value || 0)}</strong></div>
+                <div class="stat-box"><span>الثروة</span><strong>${fmtShort(c.rankings?.countryWealth?.value || 0)}</strong></div>
+              </div>
+            </article>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function renderRegions() {
+    const d = state.data;
+    return `
+      <div class="section-head">
+        <div>
+          <h2>المناطق العراقية (${d.regions.length}) والمعارك النشطة (${d.battles.length})</h2>
+          <p>الأراضي الخاضعة لسيطرة العراق حالياً + جبهات القتال الخاصة بالعراق وتحالف ${esc(d.alliance.name)}</p>
+        </div>
+      </div>
+
+      <h3 style="margin-bottom:12px">مناطق سيطرة العراق</h3>
+      <div class="grid-3" style="margin-bottom:26px">
+        ${d.regions.map((r) => `
+          <article class="card-item" style="${r.isCapital ? "border-color:var(--gold)" : ""}">
+            <div class="card-top" style="justify-content:space-between">
+              <div>
+                <div class="card-title">${esc(REGION_AR[r.name] || r.name)}</div>
+                <div class="card-subtitle mono">${esc(r.code)}</div>
+              </div>
+              ${r.isCapital ? `<span class="chip gold">العاصمة</span>` : `<span class="chip emerald">خاضعة للعراق</span>`}
+            </div>
+            <div class="stat-pair">
+              <div class="stat-box"><span>التطوير</span><strong class="gold-text">${fmt(r.development)}</strong></div>
+              <div class="stat-box"><span>المناطق المجاورة</span><strong>${r.neighborsCount}</strong></div>
+            </div>
+          </article>
+        `).join("")}
+      </div>
+
+      <h3 style="margin-bottom:12px">المعارك النشطة (العراق والتحالف)</h3>
+      <div class="grid-2">
+        ${d.battles.length ? d.battles.map((b) => {
+          const ad = b.attacker.damages || 0;
+          const dd = b.defender.damages || 0;
+          const tot = ad + dd || 1;
+          const pct = Math.round((ad / tot) * 100);
+          return `
+            <div class="battle-card ${b.isIraq ? "iraq-battle" : ""}">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="chip ${b.isIraq ? "crimson" : "gold"}">${b.isIraq ? "معركة للعراق" : "معركة للتحالف"}</span>
+                <span class="mono" style="font-size:0.74rem;color:var(--text-muted)">${esc(b.type)}</span>
+              </div>
+              <div class="battle-vs">
+                <div class="battle-side">
+                  <img src="${flagUrl(b.attacker.code)}" class="flag-sm" alt="" />
+                  <div>
+                    <strong>${esc(COUNTRY_AR[b.attacker.code] || b.attacker.name || "—")}</strong>
+                    <div class="mono" style="font-size:0.75rem;color:var(--crimson)">${fmtShort(ad)} (${b.attacker.wonRoundsCount} جولات)</div>
+                  </div>
+                </div>
+                <span class="mono" style="color:var(--text-muted);font-weight:800">VS</span>
+                <div class="battle-side def">
+                  <div>
+                    <strong>${esc(COUNTRY_AR[b.defender.code] || b.defender.name || "—")}</strong>
+                    <div class="mono" style="font-size:0.75rem;color:var(--emerald)">${fmtShort(dd)} (${b.defender.wonRoundsCount} جولات)</div>
+                  </div>
+                  <img src="${flagUrl(b.defender.code)}" class="flag-sm" alt="" />
+                </div>
+              </div>
+              <div class="battle-bar">
+                <div class="battle-bar-att" style="width:${pct}%"></div>
+                <div class="battle-bar-def" style="width:${100 - pct}%"></div>
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="panel">لا توجد معارك نشطة للعراق أو التحالف حالياً.</div>`}
+      </div>
+    `;
+  }
+
+  function renderApi() {
+    return `
+      <div class="section-head">
+        <div>
+          <h2>بوابة API والمصادر المعتمدة — المطور <span class="gold-text">7ayawi</span></h2>
+          <p>تم دمج مواصفات وإجراءات WarEra tRPC مع نظام Cache ذكي (TTL 5 دقائق) مستوحى من War-Era-Gateway</p>
+        </div>
+      </div>
+
+      <div class="grid-auto" style="margin-bottom:24px">
+        ${RESOURCES_REFS.map((r) => `
+          <a class="ref-link" href="${r.url}" target="_blank" rel="noopener">
+            <strong>${esc(r.title)} ↗</strong>
+            <span>${esc(r.desc)}</span>
+          </a>
+        `).join("")}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>مختبر استعلامات العراق المباشر (Live tRPC Explorer)</h3>
+          <span class="chip emerald mono">ID: 683ddd2c24b5a2e114af15c3</span>
+        </div>
+        <div class="controls">
+          <select id="api-proc" class="select-input" style="flex:1;min-width:240px">
+            <option value="government.getByCountryId">government.getByCountryId (حكومة العراق)</option>
+            <option value="donation.getManyPaginated">donation.getManyPaginated (تبرعات العراق)</option>
+            <option value="party.getManyPaginated">party.getManyPaginated (أحزاب العراق)</option>
+            <option value="alliance.getManyPaginated">alliance.getManyPaginated (التحالفات)</option>
+            <option value="battle.getBattles">battle.getBattles (المعارك النشطة)</option>
+          </select>
+          <button type="button" class="btn-primary" id="api-run">تشغيل الاستعلام</button>
+        </div>
+        <pre id="api-output" class="api-output">اضغط "تشغيل الاستعلام" لجلب رد JSON حي من api2.warera.io/trpc عبر الخادم الوسيط...</pre>
+      </div>
+    `;
+  }
+
+  function render() {
+    if (!state.data) return;
+    document.getElementById("count-donors").textContent = state.data.donors.length;
+    document.getElementById("count-players").textContent = state.data.players.length;
+    const when = new Date(state.data.fetchedAt).toLocaleString("ar-IQ", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+    document.getElementById("sync-status").innerHTML = `آخر تحديث: <strong>${when}</strong> · الحالة: <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
+
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+
+    const main = document.getElementById("app-main");
+    if (state.tab === "overview") main.innerHTML = renderOverview();
+    else if (state.tab === "donors") main.innerHTML = renderDonors();
+    else if (state.tab === "players") main.innerHTML = renderPlayers();
+    else if (state.tab === "readiness" && window.Phase1) main.innerHTML = window.Phase1.renderReadiness();
+    else if (state.tab === "radar" && window.Phase1) main.innerHTML = window.Phase1.renderRadar();
+    else if (state.tab === "newcomers" && window.Phase1) main.innerHTML = window.Phase1.renderNewcomers();
+    else if (state.tab === "versus" && window.Phase2) main.innerHTML = window.Phase2.renderVersus();
+    else if (state.tab === "strategy" && window.Phase2) main.innerHTML = window.Phase2.renderStrategy();
+    else if (state.tab === "analytics" && window.Phase2) main.innerHTML = window.Phase2.renderAnalytics();
+    else if (state.tab === "sim" && window.Phase3) main.innerHTML = window.Phase3.renderSimTab();
+    else if (state.tab === "phase4" && window.Phase4) main.innerHTML = window.Phase4.renderPhase4Tab();
+    else if (state.tab === "gov") main.innerHTML = renderGov();
+    else if (state.tab === "alliance") main.innerHTML = renderAlliance();
+    else if (state.tab === "regions") main.innerHTML = renderRegions();
+    else if (state.tab === "api") main.innerHTML = renderApi();
+
+    bindDynamicEvents();
+    if (window.Phase1 && ["readiness", "radar", "newcomers"].includes(state.tab)) {
+      window.Phase1.bindEvents(main);
+    }
+    if (window.Phase2 && ["versus", "strategy", "analytics"].includes(state.tab)) {
+      window.Phase2.bindEvents(main);
+    }
+    if (window.Phase3 && state.tab === "sim") {
+      window.Phase3.bindEvents(main);
+    }
+    if (window.Phase4 && state.tab === "phase4") {
+      window.Phase4.bindEvents(main);
+    }
+  }
+
+  function bindDynamicEvents() {
+    document.querySelectorAll("[data-go]").forEach((el) => {
+      el.addEventListener("click", () => {
+        state.tab = el.dataset.go;
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
+    const goNd = document.getElementById("go-nondonors");
+    if (goNd && window.Phase1) {
+      goNd.addEventListener("click", () => {
+        window.Phase1.openNonDonors();
+        state.tab = "newcomers";
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
+    const goDd = document.getElementById("go-donor-dmg");
+    if (goDd && window.Phase2?.openDonorVsDmg) {
+      goDd.addEventListener("click", () => {
+        window.Phase2.openDonorVsDmg();
+        state.tab = "analytics";
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
+    document.querySelectorAll("[data-open-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = state.data?.players?.find((x) => x._id === btn.dataset.openCard);
+        if (p && window.Phase1) {
+          window.Phase1.openCardModal({
+            ...p,
+            weeklyDmg: p.rankings?.weeklyUserDamages?.value ?? 0,
+            totalDmg: p.stats?.damagesCount ?? p.rankings?.userDamages?.value ?? 0,
+            wealth: p.rankings?.userWealth?.value ?? 0,
+            bountyValue: p.rankings?.userBounty?.value ?? 0,
+            casesOpened: p.rankings?.userCasesOpened?.value ?? 0,
+            muId: p.mu || null,
+          });
+        }
+      });
+    });
+
+    const ds = document.getElementById("donor-search");
+    if (ds) ds.addEventListener("input", (e) => { state.donorSearch = e.target.value; render(); document.getElementById("donor-search")?.focus(); const len = state.donorSearch.length; document.getElementById("donor-search")?.setSelectionRange(len, len); });
+
+    const dsort = document.getElementById("donor-sort");
+    if (dsort) dsort.addEventListener("change", (e) => { state.donorSort = e.target.value; render(); });
+
+    const copyBtn = document.getElementById("copy-donors-discord");
+    if (copyBtn) copyBtn.addEventListener("click", async () => {
+      const lines = ["**🏆 أبطال التبرع للخزينة العراقية — موقع العراق (المطور 7ayawi)**", ...state.data.donors.slice(0, 15).map((d, i) => `${i + 1}. **${d.username}** — ${fmt(d.amount)} عملة`)];
+      try {
+        await navigator.clipboard.writeText(lines.join("\n"));
+        showToast("تم نسخ قائمة المتبرعين لتنسيق ديسكورد!");
+      } catch {
+        showToast("تعذر النسخ التلقائي.");
+      }
+    });
+
+    const ps = document.getElementById("player-search");
+    if (ps) ps.addEventListener("input", (e) => { state.playerSearch = e.target.value; render(); document.getElementById("player-search")?.focus(); const len = state.playerSearch.length; document.getElementById("player-search")?.setSelectionRange(len, len); });
+
+    const psort = document.getElementById("player-sort");
+    if (psort) psort.addEventListener("change", (e) => { state.playerSort = e.target.value; render(); });
+
+    document.querySelectorAll("[data-sub]").forEach((el) => {
+      el.addEventListener("click", () => { state.allianceSub = el.dataset.sub; render(); });
+    });
+
+    const cs = document.getElementById("country-search");
+    if (cs) cs.addEventListener("input", (e) => { state.countrySearch = e.target.value; render(); document.getElementById("country-search")?.focus(); const len = state.countrySearch.length; document.getElementById("country-search")?.setSelectionRange(len, len); });
+
+    const apiBtn = document.getElementById("api-run");
+    if (apiBtn) apiBtn.addEventListener("click", async () => {
+      const proc = document.getElementById("api-proc").value;
+      const out = document.getElementById("api-output");
+      out.textContent = "جاري الاتصال بـ /api/trpc/" + proc + " ...";
+      const inpMap = {
+        "government.getByCountryId": { countryId: "683ddd2c24b5a2e114af15c3" },
+        "donation.getManyPaginated": { countryId: "683ddd2c24b5a2e114af15c3", limit: 5 },
+        "party.getManyPaginated": { countryId: "683ddd2c24b5a2e114af15c3", limit: 5 },
+        "alliance.getManyPaginated": { limit: 10 },
+        "battle.getBattles": { isActive: true, limit: 5 },
+      };
+      try {
+        const res = await fetch(`/api/trpc/${proc}?input=${encodeURIComponent(JSON.stringify(inpMap[proc] || {}))}`);
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2).slice(0, 6000);
+      } catch (err) {
+        out.textContent = "خطأ: " + err.message;
+      }
+    });
+  }
+
+  async function loadData(refresh = false) {
+    const rbtn = document.getElementById("refresh-btn");
+    rbtn.classList.add("spinning");
+    try {
+      const res = await fetch(refresh ? "/api/iraq-live?refresh=1" : "/api/iraq-live", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      state.data = await res.json();
+      render();
+      if (refresh) showToast("تم تحديث بيانات العراق والتحالف مباشرة من WarEra!");
+    } catch {
+      try {
+        const fb = await fetch("/data/iraq-live.json");
+        state.data = await fb.json();
+        state.data.cacheStatus = "LOCAL_SNAPSHOT";
+        render();
+      } catch {
+        document.getElementById("app-main").innerHTML = `<div class="panel" style="text-align:center">تعذر تحميل البيانات حالياً.</div>`;
+      }
+    } finally {
+      rbtn.classList.remove("spinning");
+    }
+  }
+
+  // Init
+  document.addEventListener("DOMContentLoaded", () => {
+    const savedTheme = localStorage.getItem("iraq_warera_theme");
+    if (savedTheme === "light") document.documentElement.classList.remove("dark"), document.documentElement.classList.add("light");
+
+    try {
+      const sp = JSON.parse(localStorage.getItem("iraq_warera_profile") || "null");
+      if (sp?.username) state.userProfile = sp;
+    } catch {}
+    updateHeaderProfile();
+
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.tab = btn.dataset.tab;
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
+    document.getElementById("brand-home").addEventListener("click", (e) => {
+      e.preventDefault();
+      state.tab = "overview";
+      render();
+    });
+
+    document.getElementById("refresh-btn").addEventListener("click", () => loadData(true));
+    document.getElementById("theme-btn").addEventListener("click", () => {
+      const isLight = document.documentElement.classList.toggle("light");
+      document.documentElement.classList.toggle("dark", !isLight);
+      localStorage.setItem("iraq_warera_theme", isLight ? "light" : "dark");
+    });
+
+    // Welcome modal
+    const modal = document.getElementById("welcome-modal");
+    const openModal = () => modal.classList.remove("hidden");
+    const closeModal = () => modal.classList.add("hidden");
+    document.getElementById("profile-chip").addEventListener("click", openModal);
+    document.getElementById("welcome-close").addEventListener("click", closeModal);
+    document.getElementById("welcome-skip").addEventListener("click", () => { localStorage.setItem("iraq_welcome_seen", "1"); closeModal(); });
+
+    document.querySelectorAll("[data-pick]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        document.getElementById("welcome-input").value = btn.dataset.pick;
+        const r = await findAndSetUser(btn.dataset.pick);
+        document.getElementById("welcome-feedback").textContent = r.msg;
+        if (r.ok) { localStorage.setItem("iraq_welcome_seen", "1"); setTimeout(closeModal, 600); }
+      });
+    });
+
+    document.getElementById("welcome-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const val = document.getElementById("welcome-input").value;
+      document.getElementById("welcome-feedback").textContent = "جاري البحث عن حسابك وصورتك...";
+      const r = await findAndSetUser(val);
+      document.getElementById("welcome-feedback").textContent = r.msg;
+      if (r.ok) { localStorage.setItem("iraq_welcome_seen", "1"); setTimeout(closeModal, 650); }
+    });
+
+    if (!state.userProfile && !localStorage.getItem("iraq_welcome_seen")) {
+      setTimeout(openModal, 450);
+    }
+
+    if (window.Phase1) {
+      window.Phase1.configure({
+        showToast,
+        avatarHtml,
+        cname,
+        getProfile: () => state.userProfile,
+        rerender: render,
+      });
+    }
+
+    if (window.Phase2) {
+      window.Phase2.configure({
+        showToast,
+        avatarHtml,
+        cname,
+        getAppData: () => state.data,
+        getProfile: () => state.userProfile,
+        switchTab: (tab) => {
+          state.tab = tab;
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+        rerender: render,
+      });
+      document.getElementById("p2-open-search")?.addEventListener("click", () => window.Phase2.openSearch());
+      document.getElementById("p2-open-watch")?.addEventListener("click", () => window.Phase2.openWatchlist());
+    }
+
+    if (window.Phase3) {
+      window.Phase3.configure({
+        showToast,
+        getAppData: () => state.data,
+        getCurrentTab: () => state.tab,
+        switchTab: (tab) => {
+          state.tab = tab;
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+        rerender: render,
+      });
+    }
+
+    if (window.Phase4) {
+      window.Phase4.configure({
+        showToast,
+        getAppData: () => state.data,
+        switchTab: (tab) => {
+          state.tab = tab;
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+        rerender: render,
+      });
+    }
+
+    loadData(false);
+  });
+})();

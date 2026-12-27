@@ -1,0 +1,407 @@
+/* Phase 4 — موقع العراق (7ayawi)
+ * News Reader, Citizens' Companies Scanner, Workers & Tools Optimizer,
+ * Monte Carlo Simulator (5,000 trials), Time Machine Map & Presidential Terms Archive
+ */
+
+.p4-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.p4-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.p4-subtab {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.p4-subtab:hover { color: var(--text); border-color: var(--border); }
+.p4-subtab.active {
+  background: var(--emerald-soft);
+  color: var(--gold-bright);
+  border-color: rgba(212, 165, 58, 0.45);
+}
+
+.p4-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow);
+}
+.p4-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.p4-card-title {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.p4-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.p4-kpi {
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px 14px;
+  text-align: center;
+}
+.p4-kpi-val {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+}
+.p4-kpi-val.emerald { color: var(--emerald); }
+.p4-kpi-val.crimson { color: var(--crimson); }
+.p4-kpi-val.cyan { color: var(--cyan); }
+.p4-kpi-lbl {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.p4-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  align-items: center;
+}
+.p4-chip {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.p4-chip.active {
+  background: rgba(212, 165, 58, 0.16);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.p4-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(31, 157, 107, 0.5);
+  background: linear-gradient(135deg, #1b8c60, #115e40);
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.p4-btn:hover { filter: brightness(1.08); }
+.p4-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.p4-btn-ghost:hover { border-color: var(--gold); color: var(--gold-bright); }
+
+.p4-loading, .p4-empty, .p4-error {
+  padding: 24px 16px;
+  text-align: center;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+.p4-error {
+  color: #fca5a5;
+  background: var(--crimson-soft);
+  border: 1px solid rgba(217, 72, 72, 0.35);
+}
+.p4-note {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: var(--bg-soft);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+/* News Reader */
+.p4-news-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+.p4-news-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 14px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.p4-news-card:hover { border-color: var(--gold); transform: translateY(-2px); }
+.p4-news-card.iraq { border-right: 3px solid var(--emerald); }
+.p4-news-thumb {
+  width: 100%;
+  height: 140px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: var(--bg-elev);
+}
+.p4-news-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.p4-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+.p4-badge.gold { background: rgba(212, 165, 58, 0.16); color: var(--gold-bright); }
+.p4-badge.crimson { background: var(--crimson-soft); color: var(--crimson); }
+.p4-badge.cyan { background: rgba(56, 189, 248, 0.16); color: var(--cyan); }
+.p4-news-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--gold-bright);
+  line-height: 1.4;
+}
+.p4-news-body {
+  font-size: 0.82rem;
+  color: var(--text);
+  line-height: 1.6;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.p4-news-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+.p4-author {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--text);
+}
+.p4-author img.p4-av {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.p4-news-link {
+  color: var(--cyan);
+  text-decoration: none;
+  font-weight: 700;
+}
+.p4-news-link:hover { text-decoration: underline; }
+
+/* Companies bar & table */
+.p4-split-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-subtle);
+  margin: 8px 0 6px;
+}
+.p4-split-in { background: linear-gradient(90deg, #10b981, #059669); }
+.p4-split-out { background: linear-gradient(90deg, #f59e0b, #d97706); }
+.p4-table-scroll {
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+}
+.p4-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.p4-table th, .p4-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: right;
+  white-space: nowrap;
+}
+.p4-table th {
+  background: var(--bg-soft);
+  color: var(--gold-bright);
+  font-weight: 700;
+  position: sticky;
+  top: 0;
+}
+.p4-table tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+
+/* Forms (Optimizer & Monte Carlo) */
+.p4-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.p4-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.p4-field input, .p4-field select {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+.p4-field input:focus, .p4-field select:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+/* Monte Carlo SVG chart */
+.p4-mc-chart {
+  width: 100%;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  overflow-x: auto;
+}
+.p4-mc-chart svg { width: 100%; height: auto; display: block; }
+
+/* Time Machine & Presidents */
+.p4-tm-slider {
+  width: 100%;
+  accent-color: var(--gold);
+  margin: 10px 0;
+}
+.p4-region-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.p4-region-tile {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  font-size: 0.78rem;
+}
+.p4-region-tile.gained { border-color: var(--emerald); background: var(--emerald-soft); }
+.p4-region-tile.lost { border-color: var(--crimson); background: var(--crimson-soft); }
+.p4-pres-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.p4-pres-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+}
+.p4-pres-item.open {
+  border-color: rgba(212, 165, 58, 0.55);
+  background: linear-gradient(135deg, rgba(212, 165, 58, 0.12), var(--bg-soft));
+}
+
+/* NAP filter box in Phase 2 Pathfinder */
+.p4-nap-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+  font-size: 0.82rem;
+}
+.p4-nap-bar input {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.82rem;
+  min-width: 150px;
+  direction: ltr;
+}
