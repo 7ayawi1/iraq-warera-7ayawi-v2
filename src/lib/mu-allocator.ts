@@ -1,0 +1,341 @@
+import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, trpcBatch } from "@/lib/warera";
+
+export const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
+export const MU_CAPACITY = 25;
+
+type AnyObj = Record<string, any>;
+
+export async function trpcGetFast(proc: string, inp: unknown, headers: Record<string, string>, timeoutMs = 10000) {
+  const url = `${WARERA_TRPC}/${proc}${inp !== undefined ? `?input=${encodeURIComponent(JSON.stringify(inp))}` : ""}`;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetchWithTimeout(url, { headers }, timeoutMs);
+      if (res.status === 429) {
+        const ra = Number(res.headers.get("retry-after") || 0);
+        await new Promise((r) => setTimeout(r, Math.min(3500, Math.max(700, ra * 1000 || 700 * (i + 1)))));
+        continue;
+      }
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json?.result?.data ?? null;
+    } catch {
+      if (i === 2) return null;
+    }
+  }
+  return null;
+}
+
+/** Fetches ALL Iraqi citizen stubs by walking every page of user.getUsersByCountry (no cap). */
+export async function fetchAllIraqUserIds(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
+  const ck = "iq:roster:all:v2";
+  if (!force) {
+    const cached = cacheGet<AnyObj[]>(ck);
+    if (cached) return cached;
+  }
+  const all: AnyObj[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 100; page++) {
+    const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
+    if (cursor) inp.cursor = cursor;
+    const data = await trpcGetFast("user.getUsersByCountry", inp, headers, 12000);
+    const items: AnyObj[] = Array.isArray(data?.items) ? data.items : [];
+    for (const u of items) {
+      if (u?._id && !seen.has(u._id)) {
+        seen.add(u._id);
+        all.push(u);
+      }
+    }
+    cursor = data?.nextCursor;
+    if (!cursor || items.length < 100) break;
+  }
+  if (all.length) cacheSet(ck, all, 10 * 60 * 1000);
+  return all;
+}
+
+/** Fetches ALL Iraqi Military Units (no 35 cap) by walking mu.getManyPaginated. */
+export async function fetchAllIraqMus(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
+  const ck = "iq:mus:all:v2";
+  if (!force) {
+    const cached = cacheGet<AnyObj[]>(ck);
+    if (cached) return cached;
+  }
+  const iqMus: AnyObj[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 60; page++) {
+    const inp: AnyObj = { limit: 100 };
+    if (cursor) inp.cursor = cursor;
+    const data = await trpcGetFast("mu.getManyPaginated", inp, headers, 12000);
+    const items: AnyObj[] = Array.isArray(data?.items) ? data.items : [];
+    if (!items.length) break;
+    for (const m of items) {
+      if (m?._id && m.country === IRAQ_ID && !seen.has(m._id)) {
+        seen.add(m._id);
+        iqMus.push(m);
+      }
+    }
+    cursor = data?.nextCursor;
+    if (!cursor || items.length < 100) break;
+  }
+  if (iqMus.length) cacheSet(ck, iqMus, 8 * 60 * 1000);
+  return iqMus;
+}
+
+/** Fetches ALL donation records for Iraq (no 40 or 600 cap). */
+export async function fetchAllIraqDonations(
+  headers: Record<string, string>,
+  force = false,
+): Promise<{ items: AnyObj[]; pagesScanned: number; exhausted: boolean }> {
+  const ck = "iq:donations:all:v2";
+  if (!force) {
+    const cached = cacheGet<{ items: AnyObj[]; pagesScanned: number; exhausted: boolean }>(ck);
+    if (cached) return cached;
+  }
+  const items: AnyObj[] = [];
+  let cursor: string | undefined;
+  let pagesScanned = 0;
+  for (let page = 0; page < 100; page++) {
+    const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
+    if (cursor) inp.cursor = cursor;
+    const resp = await trpcGetFast("donation.getManyPaginated", inp, headers, 12000);
+    const batch: AnyObj[] = Array.isArray(resp?.items) ? resp.items : [];
+    if (!batch.length) {
+      cursor = undefined;
+      break;
+    }
+    items.push(...batch);
+    pagesScanned++;
+    cursor = resp?.nextCursor;
+    if (!cursor || batch.length < 100) break;
+  }
+  const out = { items, pagesScanned, exhausted: !cursor };
+  if (items.length) cacheSet(ck, out, 6 * 60 * 1000);
+  return out;
+}
+
+/** Batch-fetches full user objects via user.getUserById (50 per HTTP request!) with cache reuse. */
+export async function fetchFullUsersBatched(
+  ids: string[],
+  headers: Record<string, string>,
+  force = false,
+): Promise<Map<string, AnyObj>> {
+  const map = new Map<string, AnyObj>();
+  const unique = [...new Set(ids.filter((x) => typeof x === "string" && /^[a-f0-9]{24}$/i.test(x)))];
+  const missing: string[] = [];
+  for (const id of unique) {
+    if (!force) {
+      const hit = cacheGet<AnyObj>(`fulluser:${id}`);
+      if (hit?._id) {
+        map.set(id, hit);
+        continue;
+      }
+    }
+    missing.push(id);
+  }
+  if (missing.length) {
+    const fetched = await trpcBatch(
+      "user.getUserById",
+      missing.map((userId) => ({ userId })),
+      headers,
+      { chunkSize: 50, concurrency: 5, timeoutMs: 20000 },
+    );
+    missing.forEach((id, i) => {
+      const u = fetched[i] as AnyObj | null;
+      if (u?._id) {
+        map.set(id, u);
+        cacheSet(`fulluser:${id}`, u, 6 * 60 * 1000);
+      }
+    });
+  }
+  return map;
+}
+
+/** Batch-fetches lite user profiles with cache reuse. */
+export async function fetchLiteUsersBatched(
+  ids: string[],
+  headers: Record<string, string>,
+  force = false,
+): Promise<Map<string, AnyObj>> {
+  const map = new Map<string, AnyObj>();
+  const unique = [...new Set(ids.filter((x) => typeof x === "string" && /^[a-f0-9]{24}$/i.test(x)))];
+  const missing: string[] = [];
+  for (const id of unique) {
+    if (!force) {
+      const hit = cacheGet<AnyObj>(`iq:lite:${id}`);
+      if (hit?._id) {
+        map.set(id, hit);
+        continue;
+      }
+    }
+    missing.push(id);
+  }
+  if (missing.length) {
+    const fetched = await trpcBatch(
+      "user.getUserLite",
+      missing.map((userId) => ({ userId })),
+      headers,
+      { chunkSize: 50, concurrency: 5, timeoutMs: 20000 },
+    );
+    missing.forEach((id, i) => {
+      const d = fetched[i] as AnyObj | null;
+      if (d?._id) {
+        const compact: AnyObj = {
+          _id: d._id,
+          username: d.username,
+          avatarUrl: d.avatarUrl,
+          country: d.country,
+          isActive: d.isActive,
+          militaryRank: d.militaryRank,
+          level: d.leveling?.level ?? 1,
+          xp: d.leveling?.totalXp ?? 0,
+          lastSeen: d.dates?.lastConnectionAt,
+          createdAt: d.createdAt,
+          mu: d.mu,
+          party: d.party,
+          stats: d.stats || {},
+          rankings: {
+            userDamages: d.rankings?.userDamages,
+            weeklyUserDamages: d.rankings?.weeklyUserDamages,
+            userWealth: d.rankings?.userWealth,
+            userLevel: d.rankings?.userLevel,
+            userBounty: d.rankings?.userBounty,
+          },
+        };
+        map.set(id, compact);
+        cacheSet(`iq:lite:${id}`, compact, 10 * 60 * 1000);
+      }
+    });
+  }
+  return map;
+}
+
+export interface MuRecommendation {
+  _id: string;
+  name: string;
+  avatarUrl: string | null;
+  memberCount: number;
+  capacity: number;
+  openSlots: number;
+  weeklyDmg: number;
+}
+
+export interface MuAllocationResult {
+  assignments: Map<string, { status: "assigned" | "full"; recommendedMu: MuRecommendation | null }>;
+  summary: {
+    capacityPerMu: number;
+    totalIraqMus: number;
+    openMusCount: number;
+    fullMusCount: number;
+    totalOpenSlots: number;
+    unrecruitedTotal: number;
+    assignedCount: number;
+    leftUnassignedDueToFull: number;
+    openMus: Array<{ _id: string; name: string; avatarUrl: string | null; memberCount: number; openSlots: number; assignedNow: number }>;
+  };
+}
+
+/**
+ * Round-robin MU recommendation algorithm:
+ * - Each Iraqi MU fills at MU_CAPACITY (25 members).
+ * - Unrecruited players are sorted by LEVEL descending (highest level first), tie-break weeklyDmg desc.
+ * - Each player is assigned to a DIFFERENT open MU (round-robin across open MUs) until all MUs reach 25/25.
+ * - Once all open slots are exhausted, remaining lower-level players receive NO MU recommendation.
+ */
+export function computeMuRecommendations(
+  iraqMus: AnyObj[],
+  unrecruitedPlayers: Array<{ _id: string; level: number; weeklyDmg?: number; totalDmg?: number }>,
+): MuAllocationResult {
+  const onlyIraq = iraqMus.filter((m) => m && (m.country === IRAQ_ID || m.isIraqMu));
+
+  const slots = onlyIraq
+    .map((m) => {
+      const memberCount = Array.isArray(m.members) ? m.members.length : Number(m.memberCount ?? 0);
+      const openSlots = Math.max(0, MU_CAPACITY - memberCount);
+      const weeklyDmg = Number(m?.rankings?.muWeeklyDamages?.value ?? m?.weeklyDamages ?? 0);
+      return {
+        _id: String(m._id),
+        name: String(m.name || "وحدة عسكرية"),
+        avatarUrl: m.avatarUrl || null,
+        memberCount,
+        capacity: MU_CAPACITY,
+        initialOpenSlots: openSlots,
+        remaining: openSlots,
+        assignedNow: 0,
+        weeklyDmg,
+      };
+    })
+    .sort((a, b) => b.weeklyDmg - a.weeklyDmg || b.memberCount - a.memberCount);
+
+  const openUnits = slots.filter((s) => s.remaining > 0);
+  const totalOpenSlots = openUnits.reduce((s, u) => s + u.remaining, 0);
+
+  // Highest level first (tie-break by weekly damage then total damage)
+  const sortedPlayers = [...unrecruitedPlayers].sort(
+    (a, b) =>
+      (b.level || 0) - (a.level || 0) ||
+      (b.weeklyDmg || 0) - (a.weeklyDmg || 0) ||
+      (b.totalDmg || 0) - (a.totalDmg || 0),
+  );
+
+  const assignments = new Map<string, { status: "assigned" | "full"; recommendedMu: MuRecommendation | null }>();
+  let rrIdx = 0;
+  let assignedCount = 0;
+  let leftUnassignedDueToFull = 0;
+
+  for (const p of sortedPlayers) {
+    let picked: (typeof openUnits)[number] | null = null;
+    if (openUnits.length > 0) {
+      for (let step = 0; step < openUnits.length; step++) {
+        const idx = (rrIdx + step) % openUnits.length;
+        if (openUnits[idx].remaining > 0) {
+          picked = openUnits[idx];
+          rrIdx = (idx + 1) % openUnits.length;
+          break;
+        }
+      }
+    }
+    if (picked) {
+      picked.remaining--;
+      picked.assignedNow++;
+      assignedCount++;
+      assignments.set(p._id, {
+        status: "assigned",
+        recommendedMu: {
+          _id: picked._id,
+          name: picked.name,
+          avatarUrl: picked.avatarUrl,
+          memberCount: picked.memberCount,
+          capacity: MU_CAPACITY,
+          openSlots: picked.initialOpenSlots,
+          weeklyDmg: picked.weeklyDmg,
+        },
+      });
+    } else {
+      leftUnassignedDueToFull++;
+      assignments.set(p._id, { status: "full", recommendedMu: null });
+    }
+  }
+
+  return {
+    assignments,
+    summary: {
+      capacityPerMu: MU_CAPACITY,
+      totalIraqMus: onlyIraq.length,
+      openMusCount: openUnits.length,
+      fullMusCount: onlyIraq.length - openUnits.length,
+      totalOpenSlots,
+      unrecruitedTotal: sortedPlayers.length,
+      assignedCount,
+      leftUnassignedDueToFull,
+      openMus: openUnits.map((u) => ({
+        _id: u._id,
+        name: u.name,
+        avatarUrl: u.avatarUrl,
+        memberCount: u.memberCount,
+        openSlots: u.initialOpenSlots,
+        assignedNow: u.assignedNow,
+      })),
+    },
+  };
+}

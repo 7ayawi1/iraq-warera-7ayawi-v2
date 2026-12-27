@@ -1544,8 +1544,15 @@
       { label: "رادار اللوت", sub: "أسهل لوت وبونتي", action: () => p2.helpers.switchTab("radar") },
       { label: "مدقق الجدد", sub: "فحص الأخطاء وغير المتبرعين", action: () => p2.helpers.switchTab("newcomers") },
       { label: "المواجهات (VS)", sub: "مقارنة مع صورة PNG", action: () => p2.helpers.switchTab("versus") },
-      { label: "التوسع والموارد", sub: "الورق والنفط + Pathfinder", action: () => p2.helpers.switchTab("strategy") },
+      { label: "التوسع والموارد", sub: "الورق والنفط + Pathfinder + NAP", action: () => p2.helpers.switchTab("strategy") },
       { label: "التحليلات والمشاهير", sub: "Heatmap / هجرة / ثروة / 14 يوم", action: () => p2.helpers.switchTab("analytics") },
+      { label: "المحاكي والاقتصاد", sub: "محاكي قتال 8h/24h + G/PP", action: () => p2.helpers.switchTab("sim") },
+      { label: "الأخبار والمقالات", sub: "أخبار WarEra العربية والعالمية", action: () => { window.Phase4?.openSub?.("news"); p2.helpers.switchTab("phase4"); } },
+      { label: "شركات المواطنين", sub: "مسح الشركات داخل وخارج العراق", action: () => { window.Phase4?.openSub?.("companies"); p2.helpers.switchTab("phase4"); } },
+      { label: "مُحسّن العمال والأدوات", sub: "توزيع العمال والترقيات", action: () => { window.Phase4?.openSub?.("optimizer"); p2.helpers.switchTab("phase4"); } },
+      { label: "محاكي Monte Carlo", sub: "5,000 تجربة عشوائية", action: () => { window.Phase4?.openSub?.("montecarlo"); p2.helpers.switchTab("phase4"); } },
+      { label: "آلة الزمن والرؤساء", sub: "لقطات الخريطة وأرشيف العهدات", action: () => { window.Phase4?.openSub?.("archive"); p2.helpers.switchTab("phase4"); } },
+      { label: "المساعد الذكي AI", sub: "محادثة Gemini + تقرير فوري", action: () => window.Phase3?.openAdvisor?.("ai") },
     ].filter((t) => !low || t.label.toLowerCase().includes(low) || t.sub.toLowerCase().includes(low));
     if (tabs.length) groups.push({ title: "التبويبات السريعة", items: tabs.map((t) => ({ kind: "tab", icon: "🧭", ...t })) });
 

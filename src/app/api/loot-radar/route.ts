@@ -11,19 +11,19 @@ type AnyObj = Record<string, any>;
 
 async function trpcGet(proc: string, inp: unknown, headers: Record<string, string>) {
   const url = `${WARERA_TRPC}/${proc}${inp !== undefined ? `?input=${encodeURIComponent(JSON.stringify(inp))}` : ""}`;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     try {
-      const res = await fetchWithTimeout(url, { headers }, 12000);
+      const res = await fetchWithTimeout(url, { headers }, 8000);
       if (res.status === 429) {
         const ra = Number(res.headers.get("retry-after") || 0);
-        await new Promise((r) => setTimeout(r, Math.min(4000, Math.max(900, ra * 1000 || 900 * (i + 1)))));
+        await new Promise((r) => setTimeout(r, Math.min(2500, Math.max(600, ra * 1000 || 600 * (i + 1)))));
         continue;
       }
       if (!res.ok) return null;
       const json = await res.json();
       return json?.result?.data ?? null;
     } catch {
-      if (i === 2) return null;
+      if (i === 1) return null;
     }
   }
   return null;

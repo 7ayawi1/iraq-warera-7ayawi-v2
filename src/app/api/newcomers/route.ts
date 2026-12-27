@@ -1,34 +1,22 @@
 import { NextRequest } from "next/server";
-import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
+import { cacheGet, cacheSet, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
+import {
+  IRAQ_ID,
+  computeMuRecommendations,
+  fetchAllIraqDonations,
+  fetchAllIraqMus,
+  fetchAllIraqUserIds,
+  fetchFullUsersBatched,
+  trpcGetFast,
+} from "@/lib/mu-allocator";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-const CACHE_KEY = "iraq:phase1:newcomers:v2";
+const CACHE_KEY = "iraq:phase1:newcomers:v3";
 const CACHE_TTL_MS = 6 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
-
-async function trpcGet(proc: string, inp: unknown, headers: Record<string, string>) {
-  const url = `${WARERA_TRPC}/${proc}${inp !== undefined ? `?input=${encodeURIComponent(JSON.stringify(inp))}` : ""}`;
-  for (let i = 0; i < 3; i++) {
-    try {
-      const res = await fetchWithTimeout(url, { headers }, 12000);
-      if (res.status === 429) {
-        const ra = Number(res.headers.get("retry-after") || 0);
-        await new Promise((r) => setTimeout(r, Math.min(4000, Math.max(900, ra * 1000 || 900 * (i + 1)))));
-        continue;
-      }
-      if (!res.ok) return null;
-      const json = await res.json();
-      return json?.result?.data ?? null;
-    } catch {
-      if (i === 2) return null;
-    }
-  }
-  return null;
-}
 
 function itemTier(code: string | undefined | null): number {
   const m = String(code || "").match(/(\d+)$/);
@@ -41,6 +29,7 @@ function auditNewcomer(u: AnyObj, eq?: AnyObj | null) {
   const casesOpened = Number(u?.rankings?.userCasesOpened?.value ?? 0);
   const wealth = Number(u?.rankings?.userWealth?.value ?? 0);
   const totalDmg = Number(u?.stats?.damagesCount ?? 0);
+  const weeklyDmg = Number(u?.rankings?.weeklyUserDamages?.value ?? 0);
   const lastConn = u?.dates?.lastConnectionAt || null;
   const hoursInactive = lastConn ? (Date.now() - new Date(lastConn).getTime()) / 36e5 : null;
 
@@ -148,9 +137,12 @@ function auditNewcomer(u: AnyObj, eq?: AnyObj | null) {
     lastConnectionAt: lastConn,
     hoursInactive: hoursInactive !== null ? Math.round(hoursInactive * 10) / 10 : null,
     muId: u.mu || null,
+    recommendedMu: null as AnyObj | null,
+    recommendationStatus: null as "assigned" | "full" | null,
     casesOpened,
     wealth: Math.round(wealth * 100) / 100,
     totalDmg,
+    weeklyDmg,
     attackTotal: Number(skills?.attack?.total ?? 0),
     attackLevel: atkLvl,
     healthLevel: hpLvl,
@@ -174,79 +166,62 @@ export async function GET(req: NextRequest) {
   }
 
   const key = pickKey(req);
-  const hasKey = Boolean(key);
   const headers = upstreamHeaders(key);
   const fetchedAt = Date.now();
 
-  const MAX_NEWCOMERS = hasKey ? 160 : 30;
-  const MAX_EQ = hasKey ? 60 : 8;
-  const MAX_DON_PAGES = hasKey ? 6 : 2;
-  const MAX_ACTIVE_TRACK = hasKey ? 60 : 50;
-  const CONC = hasKey ? 10 : 5;
-
   try {
-    const [page1, localRaw] = await Promise.all([
-      trpcGet("user.getUsersByCountry", { countryId: IRAQ_ID, limit: Math.min(100, MAX_NEWCOMERS) }, headers),
-      import("node:fs/promises").then((fs) => fs.readFile(`${process.cwd()}/public/data/iraq-live.json`, "utf8")).catch(() => ""),
+    // 1. Fetch ALL Iraqi citizens, ALL donations, and ALL Iraqi MUs in parallel (NO artificial caps!)
+    const [allRoster, donAllResp, iraqMusList] = await Promise.all([
+      fetchAllIraqUserIds(headers, force),
+      fetchAllIraqDonations(headers, force),
+      fetchAllIraqMus(headers, force),
     ]);
-    const localJson = localRaw ? JSON.parse(localRaw) : {};
-    const localPlayerIds: string[] = (localJson?.players || []).map((p: AnyObj) => p?._id).filter((id: unknown): id is string => typeof id === "string" && /^[a-f0-9]{24}$/i.test(id));
 
-    let newItems: AnyObj[] = Array.isArray(page1?.items) ? page1.items : [];
-    if (hasKey && page1?.nextCursor) {
-      const page2 = await trpcGet("user.getUsersByCountry", { countryId: IRAQ_ID, limit: 60, cursor: page1.nextCursor }, headers);
-      if (Array.isArray(page2?.items)) newItems = [...newItems, ...page2.items];
-    }
-    const newcomerIds = [...new Set(newItems.map((x) => x?._id).filter(Boolean))].slice(0, MAX_NEWCOMERS);
+    const allIds = allRoster.map((x) => x?._id).filter(Boolean);
+    const fullUserMap = await fetchFullUsersBatched(allIds, headers, force);
+    const allIraqUsers = [...fullUserMap.values()].filter((u) => u && u.country === IRAQ_ID);
 
-    const newcomerUsers = await mapLimit(newcomerIds, CONC, async (id) => {
-      const ck = `fulluser:${id}`;
-      const hit = cacheGet<AnyObj>(ck);
-      if (hit && !force) return hit;
-      const u = await trpcGet("user.getUserById", { userId: id }, headers);
-      if (u?._id) cacheSet(ck, u, 6 * 60 * 1000);
-      return u;
-    });
-    const validNewcomers = newcomerUsers.filter((u): u is AnyObj => !!u && u.country === IRAQ_ID);
+    // 2. Check gear for newcomer-range players (level 3..25, active recently, up to 160 for speed)
+    const gearCheckTargets = allIraqUsers
+      .filter((u) => {
+        const lvl = Number(u?.leveling?.level ?? 0);
+        return lvl >= 3 && lvl <= 25;
+      })
+      .sort((a, b) => new Date(b?.dates?.lastConnectionAt || 0).getTime() - new Date(a?.dates?.lastConnectionAt || 0).getTime())
+      .slice(0, key ? 160 : 80);
 
-    const gearCheckTargets = validNewcomers
-      .filter((u) => Number(u?.leveling?.level ?? 0) >= 3 && Number(u?.leveling?.level ?? 0) <= 25)
-      .slice(0, MAX_EQ);
     const eqMap = new Map<string, AnyObj>();
-    await mapLimit(gearCheckTargets, Math.min(CONC, 4), async (u) => {
+    await mapLimit(gearCheckTargets, key ? 10 : 6, async (u) => {
       const ck = `eq:${u._id}`;
       const hit = cacheGet<AnyObj>(ck);
       if (hit && !force) {
         eqMap.set(u._id, hit);
         return;
       }
-      const eq = await trpcGet("inventory.fetchCurrentEquipment", { userId: u._id }, headers);
+      const eq = await trpcGetFast("inventory.fetchCurrentEquipment", { userId: u._id }, headers, 8000);
       if (eq && typeof eq === "object") {
         eqMap.set(u._id, eq);
         cacheSet(ck, eq, 6 * 60 * 1000);
       }
     });
 
-    const newcomers = validNewcomers
+    // Audit ALL Iraqi citizens (no 160 cap!)
+    const newcomers = allIraqUsers
       .map((u) => auditNewcomer(u, eqMap.get(u._id)))
       .sort((a, b) => b.highCount - a.highCount || b.issues.length - a.issues.length || b.level - a.level);
 
-    // Paginate country donations
-    const donations: AnyObj[] = [];
-    let dCursor: string | undefined;
-    let donationPagesScanned = 0;
-    for (let p = 0; p < MAX_DON_PAGES; p++) {
-      const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
-      if (dCursor) inp.cursor = dCursor;
-      const resp = await trpcGet("donation.getManyPaginated", inp, headers);
-      const items: AnyObj[] = Array.isArray(resp?.items) ? resp.items : [];
-      if (!items.length) break;
-      donations.push(...items);
-      donationPagesScanned++;
-      dCursor = resp?.nextCursor;
-      if (!dCursor) break;
+    // 3. Round-robin MU recommendation for ALL players without a MU (capacity 25, sorted by level desc)
+    const unrecruitedAll = newcomers.filter((n) => !n.muId);
+    const muAlloc = computeMuRecommendations(iraqMusList, unrecruitedAll);
+    for (const n of unrecruitedAll) {
+      const rec = muAlloc.assignments.get(n._id);
+      if (rec) {
+        n.recommendedMu = rec.recommendedMu;
+        n.recommendationStatus = rec.status;
+      }
     }
 
+    // 4. Match ALL Iraq donations against ALL Iraqi citizens (no 60 fighter / 600 donation cap!)
     const now = Date.now();
     const weekCut = now - 7 * 24 * 36e5;
     const monthCut = now - 30 * 24 * 36e5;
@@ -254,38 +229,20 @@ export async function GET(req: NextRequest) {
     const donorWeek = new Set<string>();
     const donorMonth = new Set<string>();
 
-    for (const d of donations) {
+    for (const d of donAllResp.items) {
       if (!d?.userId) continue;
       const ts = d.updatedAt || d.createdAt;
       const ms = ts ? new Date(ts).getTime() : 0;
       const prev = donorAll.get(d.userId);
       donorAll.set(d.userId, {
         amount: Math.max(prev?.amount || 0, Number(d.amount || 0)),
-        updatedAt: ts || prev?.updatedAt || null,
+        updatedAt: ts && (!prev?.updatedAt || ts > prev.updatedAt) ? ts : prev?.updatedAt || null,
       });
       if (ms >= weekCut) donorWeek.add(d.userId);
       if (ms >= monthCut) donorMonth.add(d.userId);
     }
 
-    const activeIds = localPlayerIds.slice(0, MAX_ACTIVE_TRACK);
-
-    const activeUsers = hasKey
-      ? await mapLimit(activeIds, CONC, async (id: string) => {
-          const ck = `fulluser:${id}`;
-          const hit = cacheGet<AnyObj>(ck);
-          if (hit && !force) return hit;
-          const u = await trpcGet("user.getUserById", { userId: id }, headers);
-          if (u?._id) cacheSet(ck, u, 6 * 60 * 1000);
-          return u;
-        })
-      : activeIds.map((id) => cacheGet<AnyObj>(`fulluser:${id}`) || null);
-
-    const localById = new Map<string, AnyObj>();
-    for (const p of localJson?.players || []) if (p?._id) localById.set(p._id, p);
-
-    const nonDonorCandidates = activeIds
-      .map((id) => activeUsers.find((u) => u?._id === id) || localById.get(id))
-      .filter((u): u is AnyObj => !!u && (u.country === IRAQ_ID || localById.has(u._id)))
+    const nonDonorCandidates = allIraqUsers
       .map((u) => {
         const rec = donorAll.get(u._id);
         return {
@@ -304,7 +261,7 @@ export async function GET(req: NextRequest) {
           donatedEverInScan: donorAll.has(u._id),
         };
       })
-      .sort((a, b) => b.weeklyDmg - a.weeklyDmg);
+      .sort((a, b) => b.weeklyDmg - a.weeklyDmg || b.level - a.level);
 
     if (newcomers.length === 0 && nonDonorCandidates.length === 0) {
       return Response.json(
@@ -315,16 +272,17 @@ export async function GET(req: NextRequest) {
 
     const summary = {
       scannedNewcomers: newcomers.length,
+      totalCitizens: allRoster.length,
       gearCheckedCount: eqMap.size,
       withIssues: newcomers.filter((n) => n.hasIssues).length,
       openedCases: newcomers.filter((n) => n.issues.some((i) => i.code === "opened_cases")).length,
       expensiveGear: newcomers.filter((n) => n.issues.some((i) => i.code === "expensive_gear")).length,
       skillMismatch: newcomers.filter((n) => n.issues.some((i) => i.code === "skill_mismatch")).length,
-      noMu: newcomers.filter((n) => n.issues.some((i) => i.code === "no_mu")).length,
+      noMu: newcomers.filter((n) => !n.muId).length,
       inactive: newcomers.filter((n) => n.issues.some((i) => i.code === "inactive")).length,
-      donationsScanned: donations.length,
-      donationPagesScanned,
-      donationsExhausted: !dCursor,
+      donationsScanned: donAllResp.items.length,
+      donationPagesScanned: donAllResp.pagesScanned,
+      donationsExhausted: donAllResp.exhausted,
       activeTracked: nonDonorCandidates.length,
       nonDonorsWeek: nonDonorCandidates.filter((p) => !p.donatedWeek).length,
       nonDonorsMonth: nonDonorCandidates.filter((p) => !p.donatedMonth).length,
@@ -334,8 +292,9 @@ export async function GET(req: NextRequest) {
     const payload = {
       fetchedAt,
       source: "api2.warera.io/trpc",
-      sampleMode: hasKey ? "full" : "lite",
+      sampleMode: "full",
       summary,
+      muRecommendationSummary: muAlloc.summary,
       newcomers,
       nonDonorPool: nonDonorCandidates,
     };

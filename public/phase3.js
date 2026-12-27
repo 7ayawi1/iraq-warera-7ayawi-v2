@@ -1,10 +1,11 @@
-/* Phase 3 (Lite) — موقع العراق (7ayawi)
- * 1) المستشار الذكي للوزارات (Smart Advisor Drawer) — يقرأ أرقام القسم المفتوح ويولّد أوامر ديسكورد جاهزة
+/* Phase 3 — موقع العراق (7ayawi)
+ * 1) المساعد الاستراتيجي الذكي (Gemini AI Chat + التقرير الفوري للأرقام الحية)
  * 2) محاكي القتال والعتاد (8h / 24h) + مُحسّن الشركات والمنتجات (G/PP) من أسعار السوق الحية
  * 3) وضع مبسّط / متقدّم (Simple / Advanced Mode)
  */
 (function () {
   const MODE_KEY = "iraq_warera_simple_mode";
+  const CHAT_KEY = "iraq_warera_ai_chat_v1";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   const fmtShort = (n) => {
@@ -15,6 +16,13 @@
     return v.toLocaleString("en-US", { maximumFractionDigits: 2 });
   };
 
+  /** Safely renders plain text with minimal bold (**text**) and line breaks without raw HTML injection */
+  function formatSafeText(raw) {
+    return esc(raw)
+      .replace(/\*\*([^*\n]{1,200})\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br>");
+  }
+
   const ITEM_AR = {
     limestone: "حجر جيري", grain: "حبوب", livestock: "ماشية", fish: "سمك",
     iron: "حديد", coca: "كوكا", lead: "رصاص", petroleum: "بترول خام",
@@ -23,6 +31,27 @@
     ammo: "ذخيرة متوسطة", heavyAmmo: "ذخيرة ثقيلة", oil: "نفط مكرر",
     paper: "ورق", cocain: "منشّط",
   };
+
+  const QUICK_PROMPTS = [
+    "لخّص وضع العراق الآن وأعطني أهم 3 أولويات.",
+    "اكتب لي إعلان ديسكورد عاجل وجاهز للنسخ لتوجيه المقاتلين اليوم.",
+    "ما أفضل استثمار للشركات العراقية حالياً حسب أسعار السوق؟",
+    "ما أقرب مورد استراتيجي للتوسع وكيف نتعامل مع المخابئ؟",
+    "كيف نرفع نشاط اللاعبين الجدد ونمنع أخطاء توزيع المهارات؟",
+    "أعطني خطة لتحسين جاهزية الحبوب (Buff) والعمل اليومي.",
+  ];
+
+  function loadChat() {
+    try {
+      const v = JSON.parse(localStorage.getItem(CHAT_KEY) || "[]");
+      return Array.isArray(v) ? v.slice(-20) : [];
+    } catch {
+      return [];
+    }
+  }
+  function saveChat(list) {
+    try { localStorage.setItem(CHAT_KEY, JSON.stringify(list.slice(-20))); } catch {}
+  }
 
   const p3 = {
     simSub: "combat", // combat | economy
@@ -44,6 +73,11 @@
       toolBonusPct: 10,
     },
     advisorOpen: false,
+    advisorTab: "ai", // ai | brief
+    aiMessages: loadChat(),
+    aiLoading: false,
+    aiErr: "",
+    aiStatus: null, // { configured, model }
     simpleMode: localStorage.getItem(MODE_KEY) === "1",
     helpers: {
       showToast: (m) => alert(m),
@@ -54,7 +88,7 @@
   };
 
   function toast(msg) { p3.helpers.showToast?.(msg); }
-  async function copyText(txt, ok = "تم نسخ التقرير لديسكورد!") {
+  async function copyText(txt, ok = "تم النسخ لديسكورد!") {
     try { await navigator.clipboard.writeText(txt); toast(ok); }
     catch {
       const ta = document.createElement("textarea");
@@ -88,7 +122,6 @@
     const avgHitDmg = s.attack * ammoMult * (1 + s.pillBonus / 100) * critFactor;
     const totalDmg = avgHitDmg * totalHits;
 
-    // Accurate food count using player's maxHp and HP cost per hit
     const maxHp = Math.max(50, Number(s.maxHp || 100));
     const hpPerHit = Math.max(1, Number(s.hpPerHit || 10));
     const hpRestoredPerFood = (maxHp * foodHealPct) / 100;
@@ -232,7 +265,113 @@
     `;
   }
 
-  /* ===================== SMART ADVISOR DRAWER ===================== */
+  /* ===================== LIVE CONTEXT FOR AI ASSISTANT ===================== */
+  function collectLiveContext() {
+    const app = p3.helpers.getAppData?.();
+    const intel = window.Phase2?.getIntel?.();
+    const stock = window.Phase2?.getStock?.() || {};
+    const ctx = {
+      currentTab: p3.helpers.getCurrentTab?.() || "overview",
+      iraq: app?.iraq ? {
+        name: app.iraq.name,
+        money: app.iraq.money,
+        population: app.iraq.currentPopulation,
+        activePopulation: app.iraq.rankings?.countryActivePopulation?.value ?? 0,
+        development: app.iraq.currentDevelopment,
+        taxes: app.iraq.taxes,
+      } : null,
+      alliance: app?.alliance ? { name: app.alliance.name, memberCount: app.alliance.memberCount } : null,
+      government: app?.government ? {
+        president: app.government.president?.username || null,
+        vicePresident: app.government.vicePresident?.username || null,
+        ministersCount: (app.government.ministers || []).length,
+      } : null,
+      treasuryStock: Number(stock.updatedAt || 0) > 0 ? {
+        paper: stock.paper,
+        oil: stock.oil,
+        orgCoins: stock.orgCoins,
+      } : "لم يُدخل المخزون الحقيقي بعد",
+      burn: intel?.burn ? {
+        oilPerDay: intel.burn.oilPerDay,
+        dailyOilCostUsd: intel.burn.dailyOilCostUsd,
+        paperPerOrder: intel.burn.paperPerOrder,
+        topEconomyItems: (intel.burn.economyItems || []).slice(0, 5).map((it) => ({
+          item: ITEM_AR[it.code] || it.code,
+          code: it.code,
+          price: it.price,
+          netGpp: Number(it.netGpp?.toFixed?.(3) || it.netGpp),
+        })),
+      } : null,
+      heatmap: intel?.heatmap ? {
+        liveBattlesCount: intel.heatmap.liveCount,
+        iraqLiveBattlesCount: intel.heatmap.iraqLiveCount,
+        totalLiveBounty: intel.heatmap.totalLiveBounty,
+      } : null,
+      closestStrategicTargets: (intel?.pathfinder?.closestOverall || []).slice(0, 5).map((t) => ({
+        name: t.name,
+        resource: t.labelAr,
+        hops: t.hops,
+        owner: t.ownerName,
+        relation: t.ownerRelation,
+        totalBunkers: t.totalBunkers,
+      })),
+      activeBattles: (app?.battles || []).slice(0, 6).map((b) => ({
+        attacker: b.attacker?.name,
+        defender: b.defender?.name,
+        isIraq: b.isIraq,
+      })),
+    };
+    return ctx;
+  }
+
+  async function checkAiStatus() {
+    if (p3.aiStatus !== null) return;
+    try {
+      const r = await fetch("/api/ai-advisor");
+      p3.aiStatus = await r.json();
+      if (p3.advisorOpen) renderAdvisorDrawer();
+    } catch {
+      p3.aiStatus = { configured: false };
+    }
+  }
+
+  async function sendAiMessage(text) {
+    const msg = String(text || "").trim();
+    if (!msg || p3.aiLoading) return;
+    p3.aiErr = "";
+    p3.aiMessages.push({ role: "user", text: msg, at: Date.now() });
+    saveChat(p3.aiMessages);
+    p3.aiLoading = true;
+    renderAdvisorDrawer();
+
+    try {
+      const history = p3.aiMessages.slice(0, -1).slice(-8).map((m) => ({ role: m.role, text: m.text }));
+      const res = await fetch("/api/ai-advisor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: msg,
+          history,
+          context: collectLiveContext(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.reply) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      p3.aiMessages.push({ role: "assistant", text: data.reply, at: Date.now() });
+      saveChat(p3.aiMessages);
+    } catch (e) {
+      p3.aiErr = e.message || String(e);
+    } finally {
+      p3.aiLoading = false;
+      renderAdvisorDrawer();
+      const body = document.querySelector("#p3-advisor-overlay .p3-drawer-body");
+      if (body) body.scrollTop = body.scrollHeight;
+    }
+  }
+
+  /* ===================== RULE-BASED INSTANT BRIEF ===================== */
   function buildAdvisorBrief() {
     const tab = p3.helpers.getCurrentTab?.() || "overview";
     const app = p3.helpers.getAppData?.();
@@ -296,6 +435,7 @@
     let el = document.getElementById("p3-advisor-overlay");
     if (!p3.advisorOpen) { if (el) el.remove(); return; }
     window.Phase2?.ensureIntel?.();
+    checkAiStatus();
     if (!el) {
       el = document.createElement("div");
       el.id = "p3-advisor-overlay";
@@ -303,26 +443,99 @@
       document.body.appendChild(el);
       el.addEventListener("click", (e) => { if (e.target === el) { p3.advisorOpen = false; renderAdvisorDrawer(); } });
     }
-    const brief = buildAdvisorBrief();
-    el.innerHTML = `
-      <div class="p3-drawer">
-        <div class="p3-drawer-head">
-          <strong>🧠 المستشار الذكي للوزارات</strong>
-          <button type="button" class="p2-btn-ghost" id="p3-adv-close">إغلاق ×</button>
+
+    const aiView = `
+      <div class="p3-drawer-body">
+        ${p3.aiStatus && !p3.aiStatus.configured ? `<div class="p3-msg err">⚠️ <strong>مفتاح الذكاء الاصطناعي غير مضبوط بعد على الخادم.</strong><br>أضف <code>GEMINI_API_KEY</code> في متغيرات بيئة Vercel أو في <strong>Settings &gt; Secrets</strong> لتفعيل المحادثة الحية. (يمكنك استخدام تبويب <strong>التقرير الفوري</strong> أدناه الآن.)</div>` : ""}
+        <div class="p3-quick-prompts">
+          ${QUICK_PROMPTS.map((qp, idx) => `<button type="button" class="p3-qp" data-p3-qp="${idx}">${esc(qp.split("،")[0].slice(0, 34))}${qp.length > 34 ? "…" : ""}</button>`).join("")}
         </div>
-        <div class="p3-drawer-body">
-          <div class="p2-note" style="margin:0">تحليل تلقائي فوري من الأرقام الحية الحالية — بدون الحاجة لأي مفتاح AI خارجي.</div>
-          ${brief.tips.map((t) => `<div class="p3-tip ${t.cls}"><div class="p3-tip-title">${esc(t.title)}</div><div>${esc(t.text)}</div></div>`).join("")}
-          <div>
-            <div style="font-weight:800;font-size:0.84rem;margin-bottom:6px">📋 أمر ديسكورد جاهز للنسخ</div>
-            <pre class="p3-cmd-pre">${esc(brief.commandText)}</pre>
-            <button type="button" class="btn-primary" id="p3-adv-copy" style="margin-top:8px;width:100%">نسخ التوجيه لديسكورد</button>
-          </div>
+        <div class="p3-chat-list">
+          ${p3.aiMessages.length
+            ? p3.aiMessages.map((m, i) => `
+              <div class="p3-msg ${m.role === "user" ? "user" : "assistant"}">
+                <div class="p3-msg-head">
+                  <span>${m.role === "user" ? "أنت" : "🤖 المستشار الذكي (Gemini)"}</span>
+                  ${m.role === "assistant" ? `<button type="button" class="p3-msg-copy" data-p3-copy-msg="${i}">📋 نسخ</button>` : ""}
+                </div>
+                <div>${formatSafeText(m.text)}</div>
+              </div>
+            `).join("")
+            : `<div class="p2-note" style="margin:0;text-align:center">👋 أهلاً بك! اسألني أي سؤال عن وضع العراق في WarEra — أنا أقرأ أرقامك الحية (الجبهات، الاقتصاد، التوسع، الحكومة، والموارد) وأكتب لك خططاً وإعلانات ديسكورد جاهزة.</div>`}
+          ${p3.aiLoading ? `<div class="p3-msg assistant"><div class="p3-msg-head"><span>🤖 المستشار الذكي</span></div><div>جاري التحليل من البيانات الحية...</div></div>` : ""}
+          ${p3.aiErr ? `<div class="p3-msg err">⚠️ ${esc(p3.aiErr)}</div>` : ""}
+        </div>
+      </div>
+      <form class="p3-chat-form" id="p3-ai-form">
+        <textarea class="p3-chat-input" id="p3-ai-input" rows="1" placeholder="اكتب سؤالك عن العراق أو الجبهات أو الاقتصاد..." ${p3.aiLoading ? "disabled" : ""}></textarea>
+        <button type="submit" class="p3-send-btn" ${p3.aiLoading ? "disabled" : ""}>إرسال</button>
+      </form>
+    `;
+
+    const brief = buildAdvisorBrief();
+    const briefView = `
+      <div class="p3-drawer-body">
+        <div class="p2-note" style="margin:0">تحليل لحظي فوري من الأرقام الحية الحالية دون أي انتظار.</div>
+        ${brief.tips.map((t) => `<div class="p3-tip ${t.cls}"><div class="p3-tip-title">${esc(t.title)}</div><div>${esc(t.text)}</div></div>`).join("")}
+        <div>
+          <div style="font-weight:800;font-size:0.84rem;margin-bottom:6px">📋 أمر ديسكورد جاهز للنسخ</div>
+          <pre class="p3-cmd-pre">${esc(brief.commandText)}</pre>
+          <button type="button" class="btn-primary" id="p3-adv-copy" style="margin-top:8px;width:100%">نسخ التوجيه لديسكورد</button>
         </div>
       </div>
     `;
-    el.querySelector("#p3-adv-close").addEventListener("click", () => { p3.advisorOpen = false; renderAdvisorDrawer(); });
-    el.querySelector("#p3-adv-copy").addEventListener("click", () => copyText(brief.commandText));
+
+    el.innerHTML = `
+      <div class="p3-drawer">
+        <div class="p3-drawer-head">
+          <strong>🤖 المساعد الاستراتيجي الذكي</strong>
+          <div style="display:flex;gap:6px">
+            ${p3.advisorTab === "ai" && p3.aiMessages.length ? `<button type="button" class="p2-btn-ghost" id="p3-ai-clear">مسح</button>` : ""}
+            <button type="button" class="p2-btn-ghost" id="p3-adv-close">إغلاق ×</button>
+          </div>
+        </div>
+        <div class="p3-drawer-tabs">
+          <button type="button" class="p3-dtab ${p3.advisorTab === "ai" ? "active" : ""}" data-p3-dtab="ai">💬 محادثة الذكاء الاصطناعي</button>
+          <button type="button" class="p3-dtab ${p3.advisorTab === "brief" ? "active" : ""}" data-p3-dtab="brief">⚡ التقرير الفوري</button>
+        </div>
+        ${p3.advisorTab === "ai" ? aiView : briefView}
+      </div>
+    `;
+
+    el.querySelector("#p3-adv-close")?.addEventListener("click", () => { p3.advisorOpen = false; renderAdvisorDrawer(); });
+    el.querySelector("#p3-ai-clear")?.addEventListener("click", () => { p3.aiMessages = []; p3.aiErr = ""; saveChat([]); renderAdvisorDrawer(); });
+    el.querySelectorAll("[data-p3-dtab]").forEach((b) =>
+      b.addEventListener("click", () => { p3.advisorTab = b.dataset.p3Dtab; renderAdvisorDrawer(); }),
+    );
+    el.querySelector("#p3-adv-copy")?.addEventListener("click", () => copyText(brief.commandText));
+    el.querySelectorAll("[data-p3-qp]").forEach((b) =>
+      b.addEventListener("click", () => sendAiMessage(QUICK_PROMPTS[Number(b.dataset.p3Qp)])),
+    );
+    el.querySelectorAll("[data-p3-copy-msg]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const m = p3.aiMessages[Number(b.dataset.p3CopyMsg)];
+        if (m) copyText(m.text);
+      }),
+    );
+
+    const form = el.querySelector("#p3-ai-form");
+    const inp = el.querySelector("#p3-ai-input");
+    if (form && inp) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = inp.value;
+        inp.value = "";
+        sendAiMessage(val);
+      });
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          const val = inp.value;
+          inp.value = "";
+          sendAiMessage(val);
+        }
+      });
+    }
   }
 
   function bindEvents(root) {
@@ -375,7 +588,7 @@
     fab.id = "p3-adv-fab";
     fab.type = "button";
     fab.className = "p3-fab";
-    fab.innerHTML = `<span>🧠</span><span>المستشار الذكي</span>`;
+    fab.innerHTML = `<span>🤖</span><span>المساعد الذكي AI</span>`;
     fab.addEventListener("click", () => { p3.advisorOpen = true; renderAdvisorDrawer(); });
     document.body.appendChild(fab);
   }
@@ -399,7 +612,7 @@
     },
     renderSimTab,
     bindEvents,
-    openAdvisor: () => { p3.advisorOpen = true; renderAdvisorDrawer(); },
-    refreshAdvisor: () => { if (p3.advisorOpen) renderAdvisorDrawer(); },
+    openAdvisor: (tab) => { if (tab) p3.advisorTab = tab; p3.advisorOpen = true; renderAdvisorDrawer(); },
+    refreshAdvisor: () => { if (p3.advisorOpen && p3.advisorTab === "brief") renderAdvisorDrawer(); },
   };
 })();

@@ -1,4 +1,4 @@
-/* Phase 3 (Lite) — Smart Advisor Drawer, Combat 8h Sim, Company G/PP Optimizer, Simple/Advanced Mode */
+/* Phase 3 — Smart AI Assistant Drawer, Combat 8h Sim, Company G/PP Optimizer, Simple/Advanced Mode */
 
 /* Simple Mode hides heavy leadership/analytical tabs for casual players */
 html.simple-mode .nav-tab[data-tab="readiness"],
@@ -19,33 +19,33 @@ html.simple-mode .nav-tab[data-tab="api"] {
   gap: 8px;
   padding: 10px 16px;
   border-radius: 999px;
-  border: 1px solid rgba(240, 198, 95, 0.6);
+  border: 1px solid rgba(240, 198, 95, 0.65);
   background: linear-gradient(135deg, #167c53, #0b2b1f);
   color: #fff;
   font-family: inherit;
   font-size: 0.88rem;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
   transition: transform 0.16s ease, box-shadow 0.16s ease;
 }
-.p3-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(31, 157, 107, 0.35); }
+.p3-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 34px rgba(31, 157, 107, 0.4); }
 
 .p3-drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: 125;
-  background: rgba(3, 10, 8, 0.68);
+  background: rgba(3, 10, 8, 0.72);
   backdrop-filter: blur(4px);
   display: flex;
   justify-content: flex-start;
 }
 .p3-drawer {
-  width: min(440px, 94vw);
+  width: min(490px, 100vw);
   height: 100%;
   background: var(--bg-elev);
-  border-left: 1px solid rgba(212, 165, 58, 0.4);
-  box-shadow: 16px 0 40px rgba(0, 0, 0, 0.5);
+  border-left: 1px solid rgba(212, 165, 58, 0.42);
+  box-shadow: 16px 0 42px rgba(0, 0, 0, 0.52);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -54,18 +54,152 @@ html.simple-mode .nav-tab[data-tab="api"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-card);
 }
+.p3-drawer-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.p3-dtab {
+  flex: 1;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.p3-dtab.active {
+  background: var(--emerald-soft);
+  color: var(--gold-bright);
+  border-color: rgba(212, 165, 58, 0.5);
+}
+
 .p3-drawer-body {
-  padding: 14px 16px;
+  padding: 12px 14px;
   overflow-y: auto;
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
+
+/* AI Chat Interface */
+.p3-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.p3-qp {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+.p3-qp:hover { border-color: var(--gold); color: var(--gold-bright); }
+
+.p3-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+.p3-msg {
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  line-height: 1.62;
+  border: 1px solid var(--border-subtle);
+  word-wrap: break-word;
+}
+.p3-msg.user {
+  align-self: flex-start;
+  background: rgba(212, 165, 58, 0.14);
+  border-color: rgba(212, 165, 58, 0.35);
+  color: var(--text);
+  max-width: 88%;
+}
+.p3-msg.assistant {
+  align-self: stretch;
+  background: var(--bg-card);
+  border-right: 3px solid var(--emerald);
+  color: var(--text);
+}
+.p3-msg.err {
+  background: var(--crimson-soft);
+  border-color: rgba(217, 72, 72, 0.45);
+  color: #fca5a5;
+}
+.p3-msg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.p3-msg-copy {
+  background: none;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-family: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.p3-msg-copy:hover { border-color: var(--gold); color: var(--gold-bright); }
+
+.p3-chat-form {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+.p3-chat-input {
+  flex: 1;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elev);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 0.86rem;
+  resize: none;
+  min-height: 42px;
+  max-height: 110px;
+}
+.p3-chat-input:focus { outline: none; border-color: var(--gold); }
+.p3-send-btn {
+  border: 1px solid rgba(31, 157, 107, 0.6);
+  background: linear-gradient(135deg, #1b8c60, #115e40);
+  color: #fff;
+  border-radius: 10px;
+  padding: 0 15px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.p3-send-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
 .p3-tip {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
@@ -99,18 +233,29 @@ html.simple-mode .nav-tab[data-tab="api"] {
   border-radius: 14px;
   padding: 14px 16px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 14px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-soft);
 }
-.p3-profit-banner.pos { border-color: rgba(16, 185, 129, 0.55); background: rgba(16, 185, 129, 0.12); }
-.p3-profit-banner.neg { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.12); }
+.p3-profit-banner.pos {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), var(--bg-card));
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.p3-profit-banner.neg {
+  background: linear-gradient(135deg, rgba(217, 72, 72, 0.16), var(--bg-card));
+  border-color: rgba(217, 72, 72, 0.45);
+}
+.p3-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
 .p3-mode-btn.active {
   border-color: var(--gold);
+  background: rgba(212, 165, 58, 0.18);
   color: var(--gold-bright);
-  background: rgba(212, 165, 58, 0.14);
 }

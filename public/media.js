@@ -1,7 +1,7 @@
 /* Ministry of Media & Emergency Announcements — موقع العراق (7ayawi)
  * - Broadcasts visible to EVERY visitor right below the status strip
- * - Publishing/deleting & treasury saves restricted to Iraq President/VP/Ministers (WARERA_API_KEY)
- *   or Ministry of Media access code (verified via HMAC token, API key is never stored!)
+ * - Authorized publishers: 7ayawi, President, Vice President, Minister of Media, or any Minister
+ * - Publish log displays ONLY the publisher's name
  */
 (function () {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -16,11 +16,13 @@
 
   const state = {
     announcements: [],
+    authorizedLeaders: [],
+    codeConfigured: false,
     session: null,
     token: sessionStorage.getItem(TOKEN_KEY) || "",
     modalOpen: false,
     modalTab: "feed", // feed | auth
-    authMode: "apikey", // apikey | code
+    authMode: "code", // code | apikey
     busy: false,
     err: "",
     dbOffline: false,
@@ -79,6 +81,8 @@
       if (!res.ok) return;
       const data = await res.json();
       state.session = data.authenticated ? data.session : null;
+      state.authorizedLeaders = Array.isArray(data.authorizedLeaders) ? data.authorizedLeaders : [];
+      state.codeConfigured = Boolean(data.codeConfigured);
       if (!data.authenticated) { state.token = ""; sessionStorage.removeItem(TOKEN_KEY); }
       updateHeaderBtn();
       if (state.modalOpen) renderModal();
@@ -117,7 +121,7 @@
           <span class="media-live-pill"><i class="media-live-dot"></i> ${meta.icon} ${esc(meta.label)}</span>
           <span class="media-banner-text">${esc(top.title)} — ${esc(top.body)}</span>
         </div>
-        <span class="media-banner-meta">👑 ${esc(top.authorRole)} · ${timeAgo(top.createdAt)} ${state.announcements.length > 1 ? `(+${state.announcements.length - 1})` : ""} ◂</span>
+        <span class="media-banner-meta">${esc(top.authorName)} · ${timeAgo(top.createdAt)} ${state.announcements.length > 1 ? `(+${state.announcements.length - 1})` : ""} ◂</span>
       </div>
     `;
   }
@@ -134,7 +138,8 @@
     }
 
     const feedHtml = state.announcements.length
-      ? state.announcements.map((a) => {
+      ? `
+        ${state.announcements.map((a) => {
           const meta = SEV_META[a.severity] || SEV_META.critical;
           return `
             <div class="media-card sev-${esc(a.severity)}">
@@ -145,8 +150,8 @@
               <div class="media-card-body">${esc(a.body)}</div>
               <div class="media-card-foot">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <span class="media-role-badge">👑 ${esc(a.authorRole)}</span>
-                  <span>${esc(a.authorName)} · ${timeAgo(a.createdAt)}</span>
+                  <span class="media-role-badge">${esc(a.authorName)}</span>
+                  <span style="font-size:0.74rem;color:var(--text-muted)">${timeAgo(a.createdAt)}</span>
                 </div>
                 <div class="p2-btn-row">
                   <button type="button" class="p2-btn-ghost" data-media-copy="${esc(a.id)}">📋 نسخ لديسكورد</button>
@@ -155,18 +160,31 @@
               </div>
             </div>
           `;
-        }).join("")
-      : `<div class="p2-note" style="text-align:center;margin:0">لا توجد إعلانات طارئة حالياً. ستظهر هنا كل البيانات الرسمية فور نشرها من القيادة أو وزارة الإعلام.</div>`;
+        }).join("")}
+        <div class="p2-note" style="margin-top:8px">
+          <div style="font-weight:800;margin-bottom:4px">سجل النشر:</div>
+          ${state.announcements.slice(0, 12).map((a) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:0.76rem;padding:2px 0;border-bottom:1px solid var(--border-subtle)"><strong>${esc(a.authorName)}</strong><span style="color:var(--text-muted)">${timeAgo(a.createdAt)}</span></div>`).join("")}
+        </div>
+      `
+      : `<div class="p2-note" style="text-align:center;margin:0">لا توجد إعلانات طارئة حالياً. ستظهر هنا كل البيانات الرسمية فور نشرها.</div>`;
+
+    const leadersOpts = state.authorizedLeaders.length
+      ? state.authorizedLeaders.map((l) => `<option value="${esc(l.username)}">${esc(l.username)} — ${esc(l.roleLabel)}</option>`).join("")
+      : `<option value="7ayawi">7ayawi</option>`;
+
+    const leadersChips = state.authorizedLeaders.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px">${state.authorizedLeaders.map((l) => `<span class="p1-badge gold" style="font-size:0.7rem">${esc(l.username)}</span>`).join("")}</div>`
+      : "";
 
     const authSection = state.session
       ? `
         <div class="media-verified-bar">
-          <div>✅ موثّق: <strong>${esc(state.session.username)}</strong> <span class="media-role-badge">${esc(state.session.roleLabel)}</span></div>
+          <div>✅ مسجّل: <strong>${esc(state.session.username)}</strong></div>
           <button type="button" class="p2-btn-ghost" id="media-logout">تسجيل خروج</button>
         </div>
         <form id="media-post-form" class="media-auth-box">
-          <div style="font-weight:800;font-size:0.92rem">📢 نشر إعلان طارئ جديد (يظهر فوراً لكل زوار الموقع)</div>
-          ${state.dbOffline ? `<div class="p2-note" style="margin:0;border-color:rgba(245,158,11,0.5);color:#fbbf24">⚠️ قاعدة البيانات غير متصلة حالياً (تحقق من متغير <code>DATABASE_URL</code> على Vercel) — قد يتعذّر حفظ الإعلان حتى يتم ربط قاعدة البيانات.</div>` : ""}
+          <div style="font-weight:800;font-size:0.92rem">📢 نشر إعلان طارئ جديد (يُحفظ في السجل باسمك فقط: ${esc(state.session.username)})</div>
+          ${state.dbOffline ? `<div class="p2-note" style="margin:0;border-color:rgba(245,158,11,0.5);color:#fbbf24">⚠️ قاعدة البيانات غير متصلة حالياً (تحقق من متغير <code>DATABASE_URL</code> على Vercel).</div>` : ""}
           <div class="p2-field"><label>العنوان</label><input class="p2-input" id="media-title" maxlength="120" placeholder="مثال: نداء قتال عاجل — جبهة بغداد" required /></div>
           <div class="p2-field"><label>نص الإعلان</label><textarea class="media-textarea" id="media-body" maxlength="1800" placeholder="اكتب التوجيه أو الخبر العاجل..." required></textarea></div>
           <div class="media-row-2">
@@ -187,19 +205,38 @@
       `
       : `
         <div class="media-auth-box">
-          <div style="font-weight:800;font-size:0.92rem">🔐 بوابة القيادة ووزارة الإعلام (للمصرّح لهم فقط)</div>
-          <p class="p2-note" style="margin:0">يُتيح هذا التوثيق نشر/حذف الإعلانات الطارئة وحفظ مخزون الخزينة. لا يُخزّن مفتاح اللعبة أبداً على الخادم أو المتصفح — يُستخدم مرة واحدة للتحقق من منصبك الرسمي في حكومة العراق فقط.</p>
+          <div style="font-weight:800;font-size:0.92rem">🔐 بوابة النشر (7ayawi + الرئيس + النائب + الوزراء)</div>
+          <div class="p2-note" style="margin:0">
+            <div>المصرّح لهم حالياً حسب API الحكومة العراقية:</div>
+            ${leadersChips}
+          </div>
           <div class="p1-subtabs">
-            <button type="button" class="p1-subtab ${state.authMode === "apikey" ? "active" : ""}" data-media-amode="apikey">🔑 مفتاح WarEra (رئيس/نائب/وزير)</button>
-            <button type="button" class="p1-subtab ${state.authMode === "code" ? "active" : ""}" data-media-amode="code">🛡️ رمز وزارة الإعلام</button>
+            <button type="button" class="p1-subtab ${state.authMode === "code" ? "active" : ""}" data-media-amode="code">🛡️ رمز القيادة / الإعلام</button>
+            <button type="button" class="p1-subtab ${state.authMode === "apikey" ? "active" : ""}" data-media-amode="apikey">🔑 مفتاح WarEra API</button>
           </div>
           <form id="media-auth-form" style="display:flex;flex-direction:column;gap:8px">
-            ${state.authMode === "apikey"
-              ? `<div class="p2-field"><label>WARERA_API_KEY الخاص بك</label><input class="p2-input mono" type="password" id="media-key-input" placeholder="أدخل مفتاح API الخاص بحسابك في WarEra" autocomplete="off" required /></div>`
-              : `<div class="p2-field"><label>رمز الوصول السري (MEDIA_ACCESS_CODE)</label><input class="p2-input mono" type="password" id="media-code-input" placeholder="أدخل رمز وزارة الإعلام" autocomplete="off" required /></div>`
+            ${state.authMode === "code"
+              ? `
+                <div class="p2-field">
+                  <label>اسم الناشر (يظهر في سجل النشر فقط)</label>
+                  <select class="p2-select" id="media-publisher-select">${leadersOpts}</select>
+                </div>
+                <div class="p2-field">
+                  <label>رمز الوصول السري (MEDIA_ACCESS_CODE)</label>
+                  <input class="p2-input mono" type="password" id="media-code-input" placeholder="أدخل رمز الوصول" autocomplete="off" required />
+                </div>
+                ${!state.codeConfigured ? `<div class="p2-note" style="margin:0;border-color:rgba(245,158,11,0.5);color:#fbbf24">ملاحظة: أضف <code>MEDIA_ACCESS_CODE</code> أو <code>ADMIN_PASSCODE</code> في إعدادات Vercel لتفعيل الدخول بالرمز.</div>` : ""}
+              `
+              : `
+                <div class="p2-field">
+                  <label>WARERA_API_KEY الخاص بك</label>
+                  <input class="p2-input mono" type="password" id="media-key-input" placeholder="أدخل مفتاح API الخاص بحسابك في WarEra" autocomplete="off" required />
+                </div>
+                <div style="font-size:0.74rem;color:var(--text-muted)">تنبيه: بعض مفاتيح WarEra تُرجع 403 عند قراءة الهوية من السيرفر؛ في هذه الحالة استخدم رمز القيادة/الإعلام.</div>
+              `
             }
             ${state.err ? `<div class="crimson-text" style="font-size:0.82rem">${esc(state.err)}</div>` : ""}
-            <button type="submit" class="btn-primary" ${state.busy ? "disabled" : ""}>${state.busy ? "جاري التحقق..." : "تحقق وافتح لوحة البث"}</button>
+            <button type="submit" class="btn-primary" ${state.busy ? "disabled" : ""}>${state.busy ? "جاري التحقق..." : "دخول وفتح لوحة النشر"}</button>
           </form>
         </div>
       `;
@@ -210,15 +247,15 @@
           <div class="media-modal-title">
             <div class="media-emblem">📡</div>
             <div>
-              <strong style="font-size:1.05rem">وزارة الإعلام والإعلانات الطارئة</strong>
-              <div style="font-size:0.75rem;color:var(--text-muted)">البث الرسمي لجمهورية العراق — مرئي لجميع زوار الموقع</div>
+              <strong style="font-size:1.05rem">الإعلانات الطارئة</strong>
+              <div style="font-size:0.75rem;color:var(--text-muted)">سجل النشر باسم الناشر فقط — 7ayawi والحكومة العراقية</div>
             </div>
           </div>
           <button type="button" class="p2-btn-ghost" id="media-close">إغلاق ×</button>
         </div>
         <div class="media-modal-body">
           <div class="p1-subtabs">
-            <button type="button" class="p1-subtab ${state.modalTab === "feed" ? "active" : ""}" data-media-tab="feed">📢 البث والإعلانات (${state.announcements.length})</button>
+            <button type="button" class="p1-subtab ${state.modalTab === "feed" ? "active" : ""}" data-media-tab="feed">📢 الإعلانات والسجل (${state.announcements.length})</button>
             <button type="button" class="p1-subtab ${state.modalTab === "auth" ? "active" : ""}" data-media-tab="auth">${state.session ? "✍️ نشر إعلان" : "🔐 دخول القيادة"}</button>
           </div>
           ${state.modalTab === "feed" ? feedHtml : authSection}
@@ -234,7 +271,7 @@
       const a = state.announcements.find((x) => x.id === b.dataset.mediaCopy);
       if (!a) return;
       const meta = SEV_META[a.severity] || SEV_META.critical;
-      copyText(`${meta.icon} **${a.title}** (${meta.label})\n${a.body}\n— ${a.authorRole} (${a.authorName}) | موقع العراق (7ayawi)`);
+      copyText(`${meta.icon} **${a.title}** (${meta.label})\n${a.body}\n— ${a.authorName} | موقع العراق (7ayawi)`);
     }));
 
     overlay.querySelectorAll("[data-media-del]").forEach((b) => b.addEventListener("click", async () => {
@@ -253,15 +290,19 @@
     overlay.querySelector("#media-logout")?.addEventListener("click", async () => {
       await fetch("/api/media-auth", { method: "DELETE", credentials: "same-origin" }).catch(() => {});
       state.session = null; state.token = ""; sessionStorage.removeItem(TOKEN_KEY);
-      updateHeaderBtn(); toast("تم تسجيل الخروج من لوحة القيادة."); renderModal();
+      updateHeaderBtn(); toast("تم تسجيل الخروج."); renderModal();
     });
 
     overlay.querySelector("#media-auth-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      state.busy = true; state.err = ""; renderModal();
+      // IMPORTANT: read inputs BEFORE renderModal() wipes DOM!
       const payload = state.authMode === "apikey"
         ? { apiKey: document.getElementById("media-key-input")?.value?.trim() || "" }
-        : { accessCode: document.getElementById("media-code-input")?.value?.trim() || "" };
+        : {
+            accessCode: document.getElementById("media-code-input")?.value?.trim() || "",
+            publisherName: document.getElementById("media-publisher-select")?.value?.trim() || "7ayawi",
+          };
+      state.busy = true; state.err = ""; renderModal();
       try {
         const res = await fetch("/api/media-auth", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify(payload) });
         const data = await res.json().catch(() => ({}));
@@ -270,20 +311,19 @@
         if (state.token) sessionStorage.setItem(TOKEN_KEY, state.token);
         state.session = data.session || null;
         updateHeaderBtn();
-        toast(`أهلاً بك — تم توثيق صفتك: ${state.session?.roleLabel || "قيادة"} ✓`);
+        toast(`أهلاً بك يا ${state.session?.username || ""} ✓`);
       } catch { state.err = "تعذّر الاتصال بالخادم."; }
       finally { state.busy = false; renderModal(); }
     });
 
     overlay.querySelector("#media-post-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      state.busy = true; state.err = "";
       const title = document.getElementById("media-title")?.value?.trim() || "";
       const body = document.getElementById("media-body")?.value?.trim() || "";
       const severity = document.getElementById("media-sev")?.value || "critical";
       const expiresInHours = Number(document.getElementById("media-hrs")?.value || 0);
       const pinned = Boolean(document.getElementById("media-pin")?.checked);
-      renderModal();
+      state.busy = true; state.err = ""; renderModal();
       try {
         const res = await fetch("/api/announcements", {
           method: "POST",
@@ -293,7 +333,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { state.err = data.error || "تعذّر نشر الإعلان."; return; }
-        toast("🚨 تم بث الإعلان الطارئ لجميع زوار الموقع!");
+        toast("🚨 تم بث الإعلان الطارئ للجميع!");
         state.modalTab = "feed";
         await loadAnnouncements();
       } catch { state.err = "تعذّر الاتصال بالخادم."; }
@@ -308,9 +348,9 @@
       btn.id = "media-open-btn";
       btn.type = "button";
       btn.className = "icon-btn media-hdr-btn";
-      btn.title = "وزارة الإعلام والإعلانات الطارئة";
+      btn.title = "الإعلانات الطارئة";
       btn.innerHTML = `<span>📢</span><span class="btn-label">الإعلام</span><span class="media-count-dot hidden">0</span>`;
-      btn.addEventListener("click", () => { state.err = ""; state.modalOpen = true; renderModal(); });
+      btn.addEventListener("click", () => { state.err = ""; state.modalOpen = true; renderModal(); checkSession(); });
       actions.prepend(btn);
     }
     loadAnnouncements();
@@ -321,8 +361,8 @@
   else init();
 
   window.MediaHub = {
-    openModal: (tab = "feed") => { state.err = ""; state.modalTab = tab; state.modalOpen = true; renderModal(); },
-    openAuthModal: () => { state.err = ""; state.modalTab = "auth"; state.modalOpen = true; renderModal(); },
+    openModal: (tab = "feed") => { state.err = ""; state.modalTab = tab; state.modalOpen = true; renderModal(); checkSession(); },
+    openAuthModal: () => { state.err = ""; state.modalTab = "auth"; state.modalOpen = true; renderModal(); checkSession(); },
     getToken: () => state.token,
     getSession: () => state.session,
     refresh: loadAnnouncements,

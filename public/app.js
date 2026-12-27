@@ -205,9 +205,9 @@
           <div class="kpi-sub">الإجمالي: ${fmtShort(rk.countryDamages?.value)} (#${rk.countryDamages?.rank || "—"})</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">تبرعات أفضل 40 بطلاً</div>
-          <div class="kpi-value gold-text">${fmtShort(d.stats.totalDonatedTop40)}</div>
-          <div class="kpi-sub">${d.stats.donorsWithAvatars} متبرع بصورة حقيقية</div>
+          <div class="kpi-label">إجمالي تبرعات الخزينة</div>
+          <div class="kpi-value gold-text">${fmtShort(d.stats.totalDonated ?? d.stats.totalDonatedTop40)}</div>
+          <div class="kpi-sub">${fmt(d.stats.donorCount ?? d.donors.length)} متبرع · ${fmt(d.stats.donorsWithAvatars)} بصورة</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">الدخل اليومي والخزينة</div>
@@ -319,7 +319,7 @@
       <div class="section-head">
         <div>
           <h2>لوحة شرف المتبرعين للخزينة العراقية</h2>
-          <p>${state.data.stats.donorsWithAvatars} متبرع من أصل ${all.length} بصورهم الحقيقية من WarEra · الإجمالي ${fmt(total)} عملة</p>
+          <p>${fmt(state.data.stats.donorsWithAvatars)} متبرع من أصل ${fmt(all.length)} بصورهم الحقيقية من WarEra · الإجمالي ${fmt(total)} عملة</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn-secondary" id="go-donor-dmg">📈 التبرعات vs الدامج</button>
@@ -362,7 +362,7 @@
             </tr>
           </thead>
           <tbody>
-            ${rows.map((dn, i) => `
+            ${rows.slice(0, state.donorLimit || 100).map((dn, i) => `
               <tr>
                 <td class="mono gold-text" style="font-weight:800">${i + 1}</td>
                 <td>
@@ -385,6 +385,13 @@
             `).join("")}
           </tbody>
         </table>
+        ${rows.length > (state.donorLimit || 100) ? `
+          <div style="display:flex;justify-content:center;align-items:center;gap:10px;padding:12px;flex-wrap:wrap;border-top:1px solid var(--border-subtle)">
+            <span class="muted" style="font-size:0.8rem">عرض ${fmt(Math.min(state.donorLimit || 100, rows.length))} من أصل ${fmt(rows.length)} متبرع</span>
+            <button type="button" class="btn-secondary" id="donors-show-more">عرض المزيد (+200)</button>
+            <button type="button" class="btn-secondary" id="donors-show-all">عرض الكل (${fmt(rows.length)})</button>
+          </div>
+        ` : ""}
       </div>
     `;
   }
@@ -779,7 +786,7 @@
     });
 
     const ds = document.getElementById("donor-search");
-    if (ds) ds.addEventListener("input", (e) => { state.donorSearch = e.target.value; render(); document.getElementById("donor-search")?.focus(); const len = state.donorSearch.length; document.getElementById("donor-search")?.setSelectionRange(len, len); });
+    if (ds) ds.addEventListener("input", (e) => { state.donorSearch = e.target.value; state.donorLimit = 100; render(); document.getElementById("donor-search")?.focus(); const len = state.donorSearch.length; document.getElementById("donor-search")?.setSelectionRange(len, len); });
 
     const dsort = document.getElementById("donor-sort");
     if (dsort) dsort.addEventListener("change", (e) => { state.donorSort = e.target.value; render(); });
@@ -794,6 +801,11 @@
         showToast("تعذر النسخ التلقائي.");
       }
     });
+
+    const dMore = document.getElementById("donors-show-more");
+    if (dMore) dMore.addEventListener("click", () => { state.donorLimit = (state.donorLimit || 100) + 200; render(); });
+    const dAll = document.getElementById("donors-show-all");
+    if (dAll) dAll.addEventListener("click", () => { state.donorLimit = 100000; render(); });
 
     const ps = document.getElementById("player-search");
     if (ps) ps.addEventListener("input", (e) => { state.playerSearch = e.target.value; render(); document.getElementById("player-search")?.focus(); const len = state.playerSearch.length; document.getElementById("player-search")?.setSelectionRange(len, len); });

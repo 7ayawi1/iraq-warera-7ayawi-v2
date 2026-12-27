@@ -665,3 +665,87 @@ html.light .p1-goal-bar { background: rgba(15, 23, 42, 0.1); }
   border-radius: 2px;
   vertical-align: middle;
 }
+
+/* Fix RTL number/label gluing in daily goals */
+.p1-goal-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.p1-goal-ratio {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* MU avatar image */
+.p1-mu-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(212, 165, 58, 0.35);
+  background: var(--bg-soft);
+  flex-shrink: 0;
+}
+.p1-mu-avatar-xs {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(212, 165, 58, 0.3);
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.p1-rec-mu {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 9px;
+  background: rgba(31, 157, 107, 0.14);
+  border: 1px solid rgba(31, 157, 107, 0.35);
+  color: #4ade80;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+html.light .p1-rec-mu { color: #15803d; }
+
+.p1-mu-open-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.p1-chip.active-multi {
+  background: rgba(31, 157, 107, 0.2);
+  border-color: #22c55e;
+  color: #4ade80;
+}
+html.light .p1-chip.active-multi { color: #15803d; }
+.p1-load-more {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
