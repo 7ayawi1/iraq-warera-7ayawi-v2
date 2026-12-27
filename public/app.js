@@ -9,6 +9,9 @@
     playerSort: "weeklyDmg",
     countrySearch: "",
     userProfile: null,
+    featuredFigures: null,
+    featuredLoading: false,
+    featuredErr: "",
   };
 
   const COUNTRY_AR = {
@@ -448,6 +451,116 @@
     `;
   }
 
+  async function loadFeaturedFigures(force = false) {
+    if (state.featuredLoading) return;
+    state.featuredLoading = true;
+    state.featuredErr = "";
+    if (force && state.tab === "gov") render();
+    try {
+      const res = await fetch(force ? "/api/featured-figures?refresh=1" : "/api/featured-figures", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      state.featuredFigures = await res.json();
+    } catch (e) {
+      state.featuredErr = e?.message || "تعذر تحميل بيانات الشخصيات البارزة.";
+    } finally {
+      state.featuredLoading = false;
+      if (state.tab === "gov") render();
+    }
+  }
+
+  function renderFeaturedFigures() {
+    if (!state.featuredFigures && !state.featuredLoading && !state.featuredErr) {
+      loadFeaturedFigures(false);
+    }
+    const figs = state.featuredFigures?.figures || [];
+
+    const body = state.featuredLoading && !figs.length
+      ? `<div class="panel" style="text-align:center;color:var(--text-muted);padding:24px">جاري استيراد بيانات وصورة الشخصية البارزة مباشرة من WarEra...</div>`
+      : state.featuredErr && !figs.length
+        ? `<div class="panel" style="text-align:center;color:var(--crimson);padding:20px">${esc(state.featuredErr)}</div>`
+        : figs.map((f) => {
+            const fb = initialsSvg(f.username || "K");
+            const avSrc = f.avatarUrl ? proxyImg(f.avatarUrl) : fb;
+            const statusText = f.isActive === null ? "حالة غير متوفرة" : f.isActive ? "متصلة الآن" : "غير متصلة";
+            const flagCode = f.countryCode || "sa";
+            const roleChips = [
+              `<span class="chip figure-role-chip">🌟 ${esc(f.roleTag)}</span>`,
+              f.isVpLive
+                ? `<span class="chip emerald"><img src="${flagUrl(flagCode)}" class="flag-xs" alt="${esc(f.countryName)}" /> ${esc(f.vpRoleLabel || "نائبة الرئيس")} (موثّق حيّاً)</span>`
+                : f.isPresidentLive
+                  ? `<span class="chip gold"><img src="${flagUrl(flagCode)}" class="flag-xs" alt="${esc(f.countryName)}" /> رئيسة ${esc(f.countryName)}</span>`
+                  : `<span class="chip"><img src="${flagUrl(flagCode)}" class="flag-xs" alt="${esc(f.countryName)}" /> ${esc(f.countryName)}</span>`,
+            ].join("");
+
+            const stats = [
+              { label: "المستوى", val: f.level != null ? `${fmt(f.level)}${f.prestigeLevel ? ` · P${f.prestigeLevel}` : ""}` : "—", cls: "gold-text" },
+              { label: "الرتبة العسكرية", val: f.militaryRank != null ? fmt(f.militaryRank) : "—", cls: "" },
+              { label: "داميج الأسبوع", val: f.weeklyDmg != null ? fmtShort(f.weeklyDmg) : "—", sub: f.weeklyDmgRank ? `#${fmt(f.weeklyDmgRank)}` : "" },
+              { label: "الدامج الكلي", val: f.totalDmg != null ? fmtShort(f.totalDmg) : "—", sub: f.totalDmgRank ? `#${fmt(f.totalDmgRank)}` : "" },
+              { label: "الثروة", val: f.wealth != null ? fmtShort(f.wealth) : "—", cls: "emerald-text" },
+              { label: "الصناديق المفتوحة", val: f.casesOpened != null ? fmt(f.casesOpened) : "—", sub: f.casesOpenedRank ? `#${fmt(f.casesOpenedRank)}` : "" },
+            ];
+
+            return `
+              <article class="figure-card" id="featured-${esc(f.id)}">
+                <div class="figure-glow" aria-hidden="true"></div>
+                <div class="figure-header">
+                  <div class="figure-avatar-shell">
+                    <img class="figure-avatar" src="${avSrc}" alt="${esc(f.username)}" loading="lazy" onerror="this.onerror=null;this.src='${fb}'" />
+                    <span class="figure-status-dot ${f.isActive ? "on" : "off"}" title="${statusText}"></span>
+                  </div>
+
+                  <div class="figure-identity">
+                    <div class="figure-chip-row">${roleChips}</div>
+                    <div class="figure-name-row">
+                      <h3 class="figure-name">${esc(f.username)}</h3>
+                      <span class="figure-active-pill ${f.isActive ? "on" : ""}">${statusText}</span>
+                    </div>
+                    <div class="figure-honor">
+                      <span class="figure-honor-lbl">👑 اللقب الفخري:</span>
+                      <strong>${esc(f.honoraryTitle)}</strong>
+                    </div>
+                    ${f.bio ? `<p class="figure-bio" dir="auto">«${esc(f.bio)}»</p>` : ""}
+                    ${f.note ? `<p class="figure-note">${esc(f.note)}</p>` : ""}
+                  </div>
+                </div>
+
+                <div class="figure-badges">
+                  ${(f.badges || []).map((b) => `<span class="figure-badge ${esc(b.tone || "gold")}"><span>${esc(b.icon)}</span> ${esc(b.label)}</span>`).join("")}
+                </div>
+
+                <div class="figure-stats">
+                  ${stats.map((s) => `
+                    <div class="figure-stat">
+                      <span>${s.label}</span>
+                      <strong class="mono ${s.cls || ""}">${s.val}</strong>
+                      ${s.sub ? `<small class="mono">${s.sub}</small>` : ""}
+                    </div>
+                  `).join("")}
+                </div>
+
+                <div class="figure-actions">
+                  <button type="button" class="btn-primary" data-copy-figure="${esc(f.id)}">📋 نسخ بطاقة ${esc(f.username)}</button>
+                  <button type="button" class="btn-secondary" id="refresh-featured-btn">🔄 تحديث البيانات الحية</button>
+                  ${f.profileUrl ? `<a class="btn-secondary" href="${esc(f.profileUrl)}" target="_blank" rel="noopener">عرض الملف في WarEra ↗</a>` : ""}
+                </div>
+              </article>
+            `;
+          }).join("");
+
+    return `
+      <section class="featured-section" id="featured-figures">
+        <div class="section-head" style="margin-top:8px">
+          <div>
+            <h2>🌟 الشخصيات البارزة والمؤثرة</h2>
+            <p>ملفات حية مستوردة مباشرة من لعبة WarEra مع الألقاب الفخرية والتصنيفات المجتمعية</p>
+          </div>
+        </div>
+        ${body}
+      </section>
+    `;
+  }
+
   function renderGov() {
     const g = state.data.government;
     const leaders = [
@@ -475,6 +588,8 @@
           </div>
         `).join("")}
       </div>
+
+      ${renderFeaturedFigures()}
 
       <h3 style="margin-bottom:12px">الوزراء والمسؤولون (${g.ministers.length})</h3>
       <div class="grid-3" style="margin-bottom:24px">
@@ -819,6 +934,35 @@
 
     const cs = document.getElementById("country-search");
     if (cs) cs.addEventListener("input", (e) => { state.countrySearch = e.target.value; render(); document.getElementById("country-search")?.focus(); const len = state.countrySearch.length; document.getElementById("country-search")?.setSelectionRange(len, len); });
+
+    const rfBtn = document.getElementById("refresh-featured-btn");
+    if (rfBtn) rfBtn.addEventListener("click", () => {
+      showToast("جاري تحديث بيانات وصورة الشخصية البارزة من WarEra...");
+      loadFeaturedFigures(true);
+    });
+
+    document.querySelectorAll("[data-copy-figure]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const f = state.featuredFigures?.figures?.find((x) => x.id === btn.dataset.copyFigure);
+        if (!f) return;
+        const lines = [
+          `🌟 **شخصية بارزة ومؤثرة — ${f.username}**`,
+          `👑 اللقب الفخري: **${f.honoraryTitle}**`,
+          f.isVpLive ? `🇸🇦 المنصب الحي: **${f.vpRoleLabel || "نائبة الرئيس في السعودية"}** (موثّق من WarEra)` : "",
+          `🏅 الألقاب: ${(f.badges || []).map((b) => `${b.icon} ${b.label}`).join(" · ")}`,
+          f.level != null ? `📊 المستوى: **${f.level}**${f.prestigeLevel ? ` (P${f.prestigeLevel})` : ""} | الرتبة: **${f.militaryRank ?? "—"}**` : "",
+          f.weeklyDmg != null ? `⚔️ داميج الأسبوع: **${fmtShort(f.weeklyDmg)}** | الكلي: **${fmtShort(f.totalDmg)}**` : "",
+          f.wealth != null ? `💰 الثروة: **${fmtShort(f.wealth)}** | الصناديق: **${fmt(f.casesOpened)}**` : "",
+          f.profileUrl ? `🔗 ${f.profileUrl}` : "",
+        ].filter(Boolean);
+        try {
+          await navigator.clipboard.writeText(lines.join("\n"));
+          showToast(`تم نسخ بطاقة ${f.username} لتنسيق ديسكورد!`);
+        } catch {
+          showToast("تعذر النسخ التلقائي.");
+        }
+      });
+    });
 
     const apiBtn = document.getElementById("api-run");
     if (apiBtn) apiBtn.addEventListener("click", async () => {

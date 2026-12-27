@@ -51,6 +51,26 @@
     custom: { label: "⭐ عهد مميّز", cls: "gold" },
   };
 
+  const ERA_TAG_PRESETS = [
+    { badge: "golden", label: "🏆 العهد الذهبي" },
+    { badge: "expansion", label: "⚔️ عهد التوسع" },
+    { badge: "building", label: "🏗️ عهد البناء" },
+    { badge: "founding", label: "🌱 عهد التأسيس" },
+    { badge: "custom", label: "👑 الوريثة الشرعية" },
+    { badge: "crisis", label: "🚩 شيوعية" },
+    { badge: "crisis", label: "😤 قامع الشعب" },
+    { badge: "crisis", label: "💸 سارق أموال الشعب" },
+    { badge: "custom", label: "🚫 كاره أوفرسيل" },
+    { badge: "crisis", label: "⚠️ عهد التحديات" },
+  ];
+
+  const toDateInput = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime()) || d.getUTCFullYear() < 1900) return "";
+    return d.toISOString().slice(0, 10);
+  };
+
   const ITEM_AR = {
     grain: "قمح",
     fish: "سمك",
@@ -745,6 +765,7 @@
           <div class="p4-card-title">🏛️ أرشيف الحكومات والعهدات الرئاسية لجمهورية العراق</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <span class="p4-badge gold">الكونغرس: ${fmt(curGov?.congressCount || 0)} مقعد</span>
+            <button type="button" class="p4-btn-ghost" id="p4-open-featured">🌟 الشخصيات البارزة (khaleesi)</button>
             <button type="button" class="p4-btn-ghost" id="p4-pres-add-new">➕ إضافة / توثيق عهدة (للقادة)</button>
           </div>
         </div>
@@ -783,16 +804,22 @@
               <div class="p4-kpi"><div class="p4-kpi-val">${fmt(peak?.totalVotes || 0)} صوت</div><div class="p4-kpi-lbl">أعلى إقبال (${esc(peak?.username || "—")})</div></div>
             </div>
 
-            ${g ? `
+            ${g ? (() => {
+              const gKey = g.electionId || (g.dbId ? `manual:${g.dbId}` : "");
+              return `
               <div class="p4-golden-card">
-                <div>
+                <div style="flex:1;min-width:220px">
                   <div class="p4-golden-title">🏆 ${esc(g.eraLabel || "العهد الذهبي")}: ${esc(g.username || "—")}</div>
-                  <div style="font-size:0.78rem;color:var(--text-muted);margin-top:3px">بدأت: ${esc(fmtDay(g.startedAt))} ${g.regionsCount != null ? `· المناطق: <strong>${fmt(g.regionsCount)}</strong>` : ""} ${g.devScore != null ? `· التطوير: <strong>${fmtShort(g.devScore)}</strong>` : ""}</div>
+                  <div style="font-size:0.78rem;color:var(--text-muted);margin-top:3px">بدأت: ${esc(fmtDay(g.startedAt))} ${g.regionsCount != null ? `· المناطق: <strong>${fmt(g.regionsCount)}</strong>` : ""} ${g.devScore != null ? `· التطوير: <strong>${fmtShort(g.devScore)}</strong>` : ""} ${g.editedBy ? `· <span class="p4-editor-tag">✍️ المسؤول: ${esc(g.editedBy)}</span>` : ""}</div>
                   ${g.highlights ? `<div style="font-size:0.82rem;color:var(--text);margin-top:5px">${esc(g.highlights)}</div>` : ""}
                 </div>
-                <span class="p4-badge gold">معتمد من القيادة</span>
-              </div>
-            ` : peak ? `
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                  <span class="p4-badge gold">معتمد من القيادة</span>
+                  ${gKey ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem" data-p4-pres-edit="${esc(gKey)}">✏️ تعديل</button>` : ""}
+                  ${g.dbId ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem;color:#fca5a5" data-p4-pres-del="${esc(g.dbId)}" data-p4-pres-del-kind="${esc(g.source === "manual_verified" ? "manual" : "annotation")}">${g.source === "manual_verified" ? "🗑️ حذف" : "🗑️ مسح الوسام"}</button>` : ""}
+                </div>
+              </div>`;
+            })() : peak ? `
               <div class="p4-golden-card">
                 <div>
                   <div class="p4-golden-title">⭐ أعلى دورة انتخابية إقبالاً (مرشّح للعهد الذهبي): ${esc(peak.username || "—")}</div>
@@ -807,10 +834,14 @@
         ${p4.presEditKey === "new" ? `
           <form class="p4-pres-editor" id="p4-pres-form" style="margin-bottom:14px">
             <div style="font-weight:800;color:var(--gold-bright);margin-bottom:8px">➕ إضافة / توثيق عهدة تاريخية</div>
+            <div class="p4-tag-presets">
+              <span class="muted" style="font-size:0.72rem;font-weight:700">وسوم سريعة:</span>
+              ${ERA_TAG_PRESETS.map((tp) => `<button type="button" class="p4-tag-chip" data-p4-tag-badge="${esc(tp.badge)}" data-p4-tag-label="${esc(tp.label)}">${esc(tp.label)}</button>`).join("")}
+            </div>
             <div class="p4-form-grid" style="margin-bottom:8px">
               <label class="p4-field">اسم الرئيس<input name="username" required placeholder="مثال: Jubx4" /></label>
-              <label class="p4-field">تاريخ البداية<input name="startedAt" type="date" required /></label>
-              <label class="p4-field">تاريخ النهاية (اختياري)<input name="endedAt" type="date" /></label>
+              <label class="p4-field">تاريخ البداية<input name="startedAt" type="date" min="2020-01-01" required /></label>
+              <label class="p4-field">تاريخ النهاية (اختياري)<input name="endedAt" type="date" min="2020-01-01" /></label>
               <label class="p4-field">تصنيف العهدة
                 <select name="eraBadge">
                   <option value="">بدون تصنيف</option>
@@ -819,16 +850,17 @@
                   <option value="building">🏗️ عهد البناء</option>
                   <option value="founding">🌱 عهد التأسيس</option>
                   <option value="stability">🛡️ عهد الاستقرار</option>
-                  <option value="crisis">⚠️ عهد التحديات</option>
-                  <option value="custom">⭐ مخصّص</option>
+                  <option value="crisis">⚠️ عهد التحديات / سلبي</option>
+                  <option value="custom">⭐ مخصّص حر</option>
                 </select>
               </label>
-              <label class="p4-field">عنوان مخصّص للوسام<input name="eraLabel" placeholder="مثال: العهد الذهبي" /></label>
+              <label class="p4-field">الوسام / العنوان المخصّص<input name="eraLabel" placeholder="مثال: شيوعية، كاره أوفرسيل، العهد الذهبي..." /></label>
               <label class="p4-field">عدد المناطق في العهدة<input name="regionsCount" type="number" min="0" placeholder="مثال: 12" /></label>
               <label class="p4-field">مستوى التطوير<input name="devScore" type="number" step="0.1" min="0" placeholder="مثال: 2100" /></label>
+              <label class="p4-field">تعديل من المسؤول (اختياري)<input name="editedBy" placeholder="اتركه فارغاً لاستخدام اسمك المسجل" /></label>
             </div>
-            <label class="p4-field" style="margin-bottom:8px">أبرز الإنجازات والامتيازات (مناطق مكتسبة، تحالفات، اقتصاد...)<input name="highlights" placeholder="اكتب الإنجازات الموثقة لهذه الحكومة..." /></label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;margin-bottom:10px;cursor:pointer"><input name="isGoldenEra" type="checkbox" /> اعتماد هذه العهدة كـ <strong>🏆 العهد الذهبي للعراق</strong></label>
+            <label class="p4-field" style="margin-bottom:8px">أبرز الإنجازات أو الملاحظات<input name="highlights" placeholder="اكتب الإنجازات أو الملاحظات الموثقة لهذه الحكومة..." /></label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;margin-bottom:10px;cursor:pointer"><input name="isGoldenEra" type="checkbox" /> تثبيت هذه العهدة في البطاقة العلوية (<strong>🏆 العهد الذهبي / المميزة</strong>)</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="submit" class="p4-btn" ${p4.presSaving ? "disabled" : ""}>${p4.presSaving ? "جاري الحفظ..." : "💾 حفظ في Neon"}</button>
               <button type="button" class="p4-btn-ghost" id="p4-pres-cancel">إلغاء</button>
@@ -867,17 +899,28 @@
                         ${t.candidatesCount > 0 ? `<span>مرشحون: ${fmt(t.candidatesCount)}</span>` : ""}
                         ${t.regionsCount != null ? `<span>🗺️ ${fmt(t.regionsCount)} منطقة</span>` : ""}
                         ${t.devScore != null ? `<span>📈 تطوير ${fmtShort(t.devScore)}</span>` : ""}
+                        ${t.editedBy ? `<span class="p4-editor-tag">✍️ عُدّل بواسطة: ${esc(t.editedBy)}</span>` : ""}
                       </div>
                       ${t.highlights ? `<div class="p4-pres-note">${esc(t.highlights)}</div>` : ""}
                     </div>
                   </div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                    ${t.username ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem" data-p4-pres-edit="${esc(eKey)}">✏️ تصنيف</button>` : ""}
-                    ${t.source === "manual_verified" && t.dbId ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem;color:#fca5a5" data-p4-pres-del="${esc(t.dbId)}">حذف</button>` : ""}
+                    ${t.username ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem" data-p4-pres-edit="${esc(eKey)}">✏️ ${t.source === "manual_verified" ? "تعديل" : "تصنيف / تعديل"}</button>` : ""}
+                    ${t.dbId && t.source === "manual_verified" ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem;color:#fca5a5" data-p4-pres-del="${esc(t.dbId)}" data-p4-pres-del-kind="manual">🗑️ حذف</button>` : ""}
+                    ${t.dbId && t.source !== "manual_verified" && t.hasManualMeta ? `<button type="button" class="p4-btn-ghost" style="padding:4px 9px;font-size:0.74rem;color:#fca5a5" data-p4-pres-del="${esc(t.dbId)}" data-p4-pres-del-kind="annotation">🗑️ مسح التصنيف</button>` : ""}
                   </div>
                   ${isEditing ? `
-                    <form class="p4-pres-editor" data-p4-pres-save="${esc(eKey)}" data-p4-election-id="${esc(t.electionId || "")}" data-p4-user-id="${esc(t.userId || "")}" data-p4-username="${esc(t.username || "")}" data-p4-start="${esc(t.startedAt || "")}" data-p4-end="${esc(t.endedAt || "")}">
+                    <form class="p4-pres-editor" data-p4-pres-save="${esc(eKey)}" data-p4-db-id="${esc(t.source === "manual_verified" ? (t.dbId || "") : "")}" data-p4-election-id="${esc(t.electionId || "")}" data-p4-user-id="${esc(t.userId || "")}" data-p4-username="${esc(t.username || "")}" data-p4-start="${esc(t.startedAt || "")}" data-p4-end="${esc(t.endedAt || "")}">
+                      <div class="p4-tag-presets">
+                        <span class="muted" style="font-size:0.72rem;font-weight:700">وسوم سريعة:</span>
+                        ${ERA_TAG_PRESETS.map((tp) => `<button type="button" class="p4-tag-chip" data-p4-tag-badge="${esc(tp.badge)}" data-p4-tag-label="${esc(tp.label)}">${esc(tp.label)}</button>`).join("")}
+                      </div>
                       <div class="p4-form-grid" style="margin-bottom:8px">
+                        ${t.source === "manual_verified" ? `
+                          <label class="p4-field">اسم الرئيس<input name="username" required value="${esc(t.username || "")}" /></label>
+                          <label class="p4-field">تاريخ البداية<input name="startedAt" type="date" min="2020-01-01" value="${esc(toDateInput(t.startedAt))}" /></label>
+                          <label class="p4-field">تاريخ النهاية<input name="endedAt" type="date" min="2020-01-01" value="${esc(toDateInput(t.endedAt))}" /></label>
+                        ` : ""}
                         <label class="p4-field">وسام العهدة
                           <select name="eraBadge">
                             <option value="" ${!t.eraBadge ? "selected" : ""}>بدون تصنيف</option>
@@ -886,18 +929,20 @@
                             <option value="building" ${t.eraBadge === "building" ? "selected" : ""}>🏗️ عهد البناء</option>
                             <option value="founding" ${t.eraBadge === "founding" ? "selected" : ""}>🌱 عهد التأسيس</option>
                             <option value="stability" ${t.eraBadge === "stability" ? "selected" : ""}>🛡️ عهد الاستقرار</option>
-                            <option value="crisis" ${t.eraBadge === "crisis" ? "selected" : ""}>⚠️ عهد التحديات</option>
-                            <option value="custom" ${t.eraBadge === "custom" ? "selected" : ""}>⭐ مخصّص</option>
+                            <option value="crisis" ${t.eraBadge === "crisis" ? "selected" : ""}>⚠️ عهد التحديات / سلبي</option>
+                            <option value="custom" ${t.eraBadge === "custom" ? "selected" : ""}>⭐ مخصّص حر</option>
                           </select>
                         </label>
-                        <label class="p4-field">عنوان مخصّص<input name="eraLabel" value="${esc(t.eraLabel || "")}" placeholder="مثال: العهد الذهبي" /></label>
+                        <label class="p4-field">الوسام / العنوان المخصّص<input name="eraLabel" value="${esc(t.eraLabel || "")}" placeholder="مثال: شيوعية، كاره أوفرسيل، العهد الذهبي..." /></label>
                         <label class="p4-field">عدد المناطق<input name="regionsCount" type="number" min="0" value="${t.regionsCount != null ? esc(t.regionsCount) : ""}" /></label>
                         <label class="p4-field">مستوى التطوير<input name="devScore" type="number" step="0.1" min="0" value="${t.devScore != null ? esc(t.devScore) : ""}" /></label>
+                        <label class="p4-field">تعديل من المسؤول<input name="editedBy" value="${esc(t.editedBy || "")}" placeholder="اتركه فارغاً لاستخدام اسمك" /></label>
                       </div>
-                      <label class="p4-field" style="margin-bottom:8px">أبرز إنجازات هذه الحكومة<input name="highlights" value="${esc(t.highlights || "")}" placeholder="توسع، اقتصاد، حروب، تحالفات..." /></label>
-                      <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;margin-bottom:10px;cursor:pointer"><input name="isGoldenEra" type="checkbox" ${t.isGoldenEra ? "checked" : ""} /> تحديد كـ <strong>🏆 العهد الذهبي للعراق</strong></label>
-                      <div style="display:flex;gap:8px;flex-wrap:wrap">
-                        <button type="submit" class="p4-btn" ${p4.presSaving ? "disabled" : ""}>${p4.presSaving ? "جاري الحفظ..." : "💾 حفظ التصنيف"}</button>
+                      <label class="p4-field" style="margin-bottom:8px">أبرز الإنجازات أو الملاحظات<input name="highlights" value="${esc(t.highlights || "")}" placeholder="توسع، اقتصاد، حروب، تحالفات، ملاحظات..." /></label>
+                      <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;margin-bottom:10px;cursor:pointer"><input name="isGoldenEra" type="checkbox" ${t.isGoldenEra ? "checked" : ""} /> تثبيت في البطاقة العلوية (<strong>🏆 العهد الذهبي / المميزة</strong>)</label>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                        <button type="submit" class="p4-btn" ${p4.presSaving ? "disabled" : ""}>${p4.presSaving ? "جاري الحفظ..." : "💾 حفظ التعديل"}</button>
+                        ${t.dbId ? `<button type="button" class="p4-btn-ghost" style="color:#fca5a5" data-p4-pres-del="${esc(t.dbId)}" data-p4-pres-del-kind="${esc(t.source === "manual_verified" ? "manual" : "annotation")}">${t.source === "manual_verified" ? "🗑️ حذف السجل" : "🗑️ مسح التصنيف"}</button>` : ""}
                         <button type="button" class="p4-btn-ghost" id="p4-pres-cancel">إلغاء</button>
                       </div>
                     </form>
@@ -1080,29 +1125,43 @@
         rerender();
       }),
     );
+    root.querySelectorAll("[data-p4-tag-badge]").forEach((chip) =>
+      chip.addEventListener("click", () => {
+        const form = chip.closest("form");
+        if (!form) return;
+        const badgeSel = form.querySelector('select[name="eraBadge"]');
+        const labelInp = form.querySelector('input[name="eraLabel"]');
+        if (badgeSel) badgeSel.value = chip.dataset.p4TagBadge || "custom";
+        if (labelInp) labelInp.value = chip.dataset.p4TagLabel || "";
+      }),
+    );
     root.querySelectorAll("[data-p4-pres-del]").forEach((b) =>
       b.addEventListener("click", async () => {
         const id = b.dataset.p4PresDel;
+        const kind = b.dataset.p4PresDelKind || "manual";
         const r = await fetch(`/api/presidents?id=${encodeURIComponent(id)}`, { method: "DELETE" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || d.error) return toast(d.error || "يتطلب تسجيل دخول القادة من بوابة الإعلام.");
-        toast("تم حذف السجل اليدوي.");
+        toast(kind === "manual" ? "تم حذف السجل اليدوي بنجاح." : "تم مسح التصنيف بنجاح.");
+        p4.presEditKey = null;
         loadArchive(true);
       }),
     );
     const savePresForm = async (form, extra = {}) => {
       const fd = new FormData(form);
       const payload = {
+        dbId: extra.dbId ? Number(extra.dbId) : undefined,
         electionId: extra.electionId || undefined,
         userId: extra.userId || undefined,
         username: String(fd.get("username") || extra.username || "").trim(),
         startedAt: String(fd.get("startedAt") || extra.startedAt || "").trim() || undefined,
-        endedAt: String(fd.get("endedAt") || extra.endedAt || "").trim() || undefined,
+        endedAt: fd.has("endedAt") ? (String(fd.get("endedAt") || "").trim() || null) : (extra.endedAt || undefined),
         eraBadge: String(fd.get("eraBadge") || "").trim() || undefined,
         eraLabel: String(fd.get("eraLabel") || "").trim() || undefined,
         regionsCount: fd.get("regionsCount") !== "" ? fd.get("regionsCount") : null,
         devScore: fd.get("devScore") !== "" ? fd.get("devScore") : null,
         highlights: String(fd.get("highlights") || "").trim() || undefined,
+        editedBy: String(fd.get("editedBy") || "").trim() || undefined,
         isGoldenEra: Boolean(fd.get("isGoldenEra")),
       };
       p4.presSaving = true;
@@ -1118,7 +1177,7 @@
           toast(d.error || "يتطلب تسجيل دخول القادة من بوابة الإعلام.");
           return;
         }
-        toast(payload.isGoldenEra ? "🏆 تم اعتماد العهد الذهبي وحفظه!" : "تم حفظ تصنيف العهدة بنجاح!");
+        toast(payload.isGoldenEra ? "🏆 تم حفظ وتثبيت العهدة بنجاح!" : "تم حفظ التعديلات والتصنيف بنجاح!");
         p4.presEditKey = null;
         await loadArchive(true);
       } catch {
@@ -1139,6 +1198,7 @@
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         savePresForm(form, {
+          dbId: form.dataset.p4DbId,
           electionId: form.dataset.p4ElectionId,
           userId: form.dataset.p4UserId,
           username: form.dataset.p4Username,
@@ -1147,6 +1207,17 @@
         });
       });
     });
+    const openFeaturedBtn = root.querySelector("#p4-open-featured");
+    if (openFeaturedBtn) {
+      openFeaturedBtn.addEventListener("click", () => {
+        if (typeof p4.helpers.switchTab === "function") {
+          p4.helpers.switchTab("gov");
+          setTimeout(() => {
+            document.getElementById("featured-figures")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 120);
+        }
+      });
+    }
   }
 
   window.Phase4 = {

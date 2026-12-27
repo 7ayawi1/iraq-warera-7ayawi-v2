@@ -736,3 +736,40 @@ html.light .p2-dd-inspector {
 .p2-row-active td {
   background: rgba(212, 165, 58, 0.1) !important;
 }
+
+.p2-oil-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: end;
+  padding-top: 6px;
+}
+.p2-oil-controls .p2-field {
+  min-width: 220px;
+  flex: 1;
+}
+.p2-discord-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.p2-dc-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  grid-column: 1 / -1;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.p2-dc-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+

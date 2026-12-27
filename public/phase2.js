@@ -67,6 +67,31 @@
     ddFilter: "all", // all | champions | patrons | fighters | rising
     ddSelectedId: null,
 
+    // Oil Maintenance vs Production simulator
+    oilCalc: {
+      toggled: {}, // key => boolean override for buildings
+      oilProdPerDay: 240,
+      oilCompaniesCount: 0,
+      insideIraqOilCount: 0,
+      imported: false,
+      loadingCompanies: false,
+    },
+
+    // Discord Webhook Alerts Control Center
+    discord: {
+      data: null,
+      loading: false,
+      saving: false,
+      testing: false,
+      running: false,
+      err: "",
+      webhookInput: "",
+    },
+
+    // Immigration snapshot synced for Analytics -> Migration
+    migrationImm: null,
+    migrationImmLoading: false,
+
     // Watchlist & Command Palette
     watchlist: loadJson(WATCH_KEY, []),
     cmdOpen: false,
@@ -231,6 +256,134 @@
     }
     p2.helpers.rerender();
     window.Phase3?.refreshAdvisor?.();
+  }
+
+  async function fetchDiscordConfig(force = false) {
+    if (p2.discord.loading && !force) return;
+    p2.discord.loading = true;
+    p2.discord.err = "";
+    try {
+      const res = await fetch("/api/discord/alerts", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "تعذّر جلب إعدادات ديسكورد");
+      p2.discord.data = data;
+    } catch (e) {
+      p2.discord.err = e.message || "تعذّر الاتصال بخادم التنبيهات";
+    } finally {
+      p2.discord.loading = false;
+      p2.helpers.rerender();
+    }
+  }
+
+  async function saveDiscordSettings(payload) {
+    if (p2.discord.saving) return;
+    const token = window.MediaHub?.getToken?.() || "";
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    p2.discord.saving = true;
+    p2.helpers.rerender();
+    try {
+      const res = await fetch("/api/discord/alerts", {
+        method: "PUT",
+        headers,
+        credentials: "same-origin",
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        toast(data.error || "حفظ إعدادات ديسكورد يتطلب تسجيل دخول القيادة");
+        window.MediaHub?.openAuthModal?.();
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || "تعذّر حفظ إعدادات ديسكورد");
+      p2.discord.webhookInput = "";
+      p2.discord.data = { ...(p2.discord.data || {}), ...data };
+      toast(data.message || "تم حفظ إعدادات ديسكورد بنجاح ✓");
+    } catch (e) {
+      toast(e.message || "خطأ في حفظ إعدادات ديسكورد");
+    } finally {
+      p2.discord.saving = false;
+      p2.helpers.rerender();
+    }
+  }
+
+  async function triggerDiscordAction(action, extra = {}) {
+    const flag = action === "test" ? "testing" : "running";
+    if (p2.discord[flag]) return;
+    const token = window.MediaHub?.getToken?.() || "";
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    p2.discord[flag] = true;
+    p2.helpers.rerender();
+    try {
+      const res = await fetch("/api/discord/alerts", {
+        method: "POST",
+        headers,
+        credentials: "same-origin",
+        body: JSON.stringify({ action, ...extra }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        toast(data.error || "يتطلب تسجيل دخول القيادة لإرسال الإشعارات");
+        window.MediaHub?.openAuthModal?.();
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || "تعذّر تنفيذ الإشعار");
+      if (action === "test") {
+        toast(data.message || "تم إرسال رسالة الاختبار إلى ديسكورد ✓");
+      } else {
+        if (data.sendError) toast(data.sendError);
+        else if (data.sentCount > 0) toast(`تم إرسال ${data.sentCount} إشعار تلقائي إلى ديسكورد ✓`);
+        else toast("تم الفحص: جميع المؤشرات ضمن الحدود الطبيعية.");
+        fetchDiscordConfig(true);
+      }
+    } catch (e) {
+      toast(e.message || "فشل الاتصال بديسكورد");
+    } finally {
+      p2.discord[flag] = false;
+      p2.helpers.rerender();
+    }
+  }
+
+  async function importOilCompanies() {
+    if (p2.oilCalc.loadingCompanies) return;
+    p2.oilCalc.loadingCompanies = true;
+    p2.helpers.rerender();
+    try {
+      const res = await fetch("/api/companies", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "تعذّر مسح شركات النفط");
+      const os = data.oilSummary || {};
+      p2.oilCalc.oilCompaniesCount = Number(os.count || 0);
+      p2.oilCalc.insideIraqOilCount = Number(os.insideIraq || 0);
+      if (Number(os.totalProduction || 0) > 0) {
+        p2.oilCalc.oilPerDayOverride = null;
+        p2.oilCalc.oilProdPerDay = Math.round(Number(os.insideProduction || os.totalProduction || 0) * 10) / 10;
+      }
+      p2.oilCalc.imported = true;
+      toast(`تم استيراد ${os.count || 0} شركة نفط (إنتاج يومي داخل العراق: ${fmt(p2.oilCalc.oilProdPerDay)} برميل)`);
+    } catch (e) {
+      toast(e.message || "تعذّر استيراد شركات النفط");
+    } finally {
+      p2.oilCalc.loadingCompanies = false;
+      p2.helpers.rerender();
+    }
+  }
+
+  async function fetchP2Immigration() {
+    if (p2.migrationImmLoading) return;
+    p2.migrationImmLoading = true;
+    try {
+      const res = await fetch("/api/immigration", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) p2.migrationImm = data;
+    } catch {}
+    finally {
+      p2.migrationImmLoading = false;
+      p2.helpers.rerender();
+    }
   }
 
   async function runVersus(mode, a, b) {
@@ -753,30 +906,176 @@
         </div>
       </section>
 
-      <section class="p2-card">
-        <div class="p2-section-title" style="margin-bottom:10px">🏗️ المباني والمنشآت العراقية وتكلفتها النفطية (حساب حقيقي من <span class="mono">gameConfig</span>)</div>
-        ${burn.buildings.length ? `
+      ${(() => {
+        const bList = Array.isArray(burn.buildings) ? burn.buildings : [];
+        let simOilHour = 0;
+        let simActiveCount = 0;
+        bList.forEach((b, i) => {
+          const bKey = `${b.regionName}:${b.upgradeType}:${i}`;
+          const defaultOn = b.status === "active";
+          const simOn = p2.oilCalc.toggled[bKey] !== undefined ? p2.oilCalc.toggled[bKey] : defaultOn;
+          if (simOn) {
+            simActiveCount++;
+            simOilHour += Number(b.status === "active" ? b.oilPerHour : (b.potentialOilPerHour || b.oilPerHour || 0));
+          }
+        });
+        const simOilDay = Math.round(simOilHour * 24 * 10) / 10;
+        const oilProdDay = Number(p2.oilCalc.oilProdPerDay || 0);
+        const oilPrice = Number(burn.oilPrice || 0.2);
+        const netOilDay = Math.round((oilProdDay - simOilDay) * 10) / 10;
+        const netUsdDay = Math.round(netOilDay * oilPrice * 100) / 100;
+        const maintUsdDay = Math.round(simOilDay * oilPrice * 100) / 100;
+        const prodUsdDay = Math.round(oilProdDay * oilPrice * 100) / 100;
+        const simDaysLeft = simOilDay > 0 ? (Number(p2.stock.oil || 0) / simOilDay) : null;
+
+        if (!p2.discord.data && !p2.discord.loading && !p2.discord.err) {
+          setTimeout(() => fetchDiscordConfig(false), 0);
+        }
+        const dc = p2.discord.data || {};
+        const dSet = dc.settings || { minPillCoveragePct: 40, minOilDays: 3, notifyLowPills: true, notifyNewBattles: true, notifyLowOil: true, notifyImmigration: true };
+        const ls = dc.liveStatus || {};
+
+        return `
+      <section class="p2-card p2-card-emerald" style="margin-top:14px">
+        <div class="p2-section-head">
+          <div class="p2-section-title">🧮 حاسبة صيانة الشركات والمباني مقابل إنتاج النفط (Oil Maintenance)</div>
+          <button type="button" class="p2-btn-ghost" id="p2-import-oil-btn" ${p2.oilCalc.loadingCompanies ? "disabled" : ""}>${p2.oilCalc.loadingCompanies ? "جاري المسح..." : "📥 استيراد شركات النفط العراقية"}</button>
+        </div>
+        <div class="p1-kpi-grid" style="margin-bottom:10px">
+          <div class="p1-kpi gold">
+            <span class="p1-kpi-label">صيانة المباني المختارة/يوم</span>
+            <span class="p1-kpi-val mono">${fmt(simOilDay)} نفط</span>
+            <span class="p1-kpi-sub">${fmt(simActiveCount)} منشأة مفعّلة · $${fmt(maintUsdDay)}/يوم</span>
+          </div>
+          <div class="p1-kpi emerald">
+            <span class="p1-kpi-label">إنتاج النفط اليومي للشركات</span>
+            <span class="p1-kpi-val mono">${fmt(oilProdDay)} نفط</span>
+            <span class="p1-kpi-sub">${p2.oilCalc.imported ? `${p2.oilCalc.insideIraqOilCount} داخل العراق / ${p2.oilCalc.oilCompaniesCount} إجمالي` : "أدخل رقم الإنتاج أو استورده حياً"} · $${fmt(prodUsdDay)}/يوم</span>
+          </div>
+          <div class="p1-kpi ${netOilDay >= 0 ? "emerald" : "crimson"}">
+            <span class="p1-kpi-label">الصافي اليومي (فائض / عجز)</span>
+            <span class="p1-kpi-val mono ${netOilDay >= 0 ? "emerald-text" : "crimson-text"}">${netOilDay >= 0 ? "+" : ""}${fmt(netOilDay)} نفط</span>
+            <span class="p1-kpi-sub">${netUsdDay >= 0 ? "+" : ""}$${fmt(netUsdDay)}/يوم بسعر السوق</span>
+          </div>
+          <div class="p1-kpi ${simDaysLeft !== null && simDaysLeft < 3 ? "crimson" : "cyan"}">
+            <span class="p1-kpi-label">كفاية مخزون الخزينة</span>
+            <span class="p1-kpi-val mono">${simDaysLeft !== null ? `${simDaysLeft.toFixed(1)} يوم` : "∞"}</span>
+            <span class="p1-kpi-sub">${simDaysLeft !== null && simDaysLeft < 3 ? "⚠️ أقل من 3 أيام!" : "بناءً على مخزون النفط الحالي"}</span>
+          </div>
+        </div>
+        <div class="p2-oil-controls">
+          <div class="p2-field">
+            <label>إنتاج شركات النفط اليومي (نفط/يوم)</label>
+            <input type="number" min="0" step="10" id="p2-oil-prod-input" class="p2-input mono" value="${esc(oilProdDay)}" />
+          </div>
+          <div class="p2-btn-row">
+            <button type="button" class="p2-btn-ghost" id="p2-oil-all-on">تشغيل كل القواعد والمخابئ</button>
+            <button type="button" class="p2-btn-ghost" id="p2-oil-all-off">إطفاء الكل (توفير 0)</button>
+            <button type="button" class="p2-btn-ghost" id="p2-oil-reset">استعادة الحالة الحقيقية</button>
+          </div>
+        </div>
+
+        <div class="p2-section-title" style="margin:14px 0 8px;font-size:0.95rem">🏗️ المباني والمنشآت العراقية وتكلفتها النفطية (اضغط لتجربة التشغيل/الإيقاف)</div>
+        ${bList.length ? `
           <div class="p2-table-scroll">
             <table class="p2-table">
-              <thead><tr><th>المنطقة</th><th>المنشأة</th><th>المستوى</th><th>الحالة</th><th>الفائدة</th><th>الاستهلاك/ساعة</th><th>الاستهلاك/يوم</th></tr></thead>
+              <thead><tr><th>محاكاة</th><th>المنطقة</th><th>المنشأة</th><th>المستوى</th><th>الحالة الحية</th><th>الفائدة</th><th>الاستهلاك/ساعة</th><th>الاستهلاك/يوم</th></tr></thead>
               <tbody>
-                ${burn.buildings.map((b) => `
+                ${bList.map((b, i) => {
+                  const bKey = `${b.regionName}:${b.upgradeType}:${i}`;
+                  const defaultOn = b.status === "active";
+                  const simOn = p2.oilCalc.toggled[bKey] !== undefined ? p2.oilCalc.toggled[bKey] : defaultOn;
+                  const hourCost = Number(b.status === "active" ? b.oilPerHour : (b.potentialOilPerHour || b.oilPerHour || 0));
+                  return `
                   <tr>
+                    <td><input type="checkbox" data-p2-bld-toggle="${esc(bKey)}" ${simOn ? "checked" : ""} /></td>
                     <td><strong>${esc(b.regionName)}</strong></td>
                     <td>${esc(b.upgradeLabelAr)}</td>
                     <td class="mono">Lv.${b.level}</td>
                     <td><span class="p2-badge ${b.status === "active" ? "iraq" : b.status === "pending" ? "gold" : ""}">${b.status === "active" ? "مفعّل" : b.status === "pending" ? "قيد البناء" : "متوقف"}</span></td>
                     <td>${esc(b.bonusLabel)}</td>
-                    <td class="mono">${fmt(b.oilPerHour)} ${b.status !== "active" && b.potentialOilPerHour ? `<span style="color:var(--text-muted)">(${fmt(b.potentialOilPerHour)} لو فُعّل)</span>` : ""}</td>
-                    <td class="mono">${fmt(b.oilPerDay)}</td>
-                  </tr>
-                `).join("")}
+                    <td class="mono">${fmt(b.oilPerHour)} ${b.status !== "active" && hourCost ? `<span style="color:var(--text-muted)">(${fmt(hourCost)} عند التفعيل)</span>` : ""}</td>
+                    <td class="mono">${simOn ? fmt(Math.round(hourCost * 24 * 10) / 10) : "0"}</td>
+                  </tr>`;
+                }).join("")}
               </tbody>
             </table>
           </div>
         ` : `<p class="p2-note">لا توجد منشآت مسجّلة في مناطق العراق حالياً.</p>`}
       </section>
+
+      <section class="p2-card p2-card-gold" id="p2-discord-center" style="margin-top:14px">
+        <div class="p2-section-head">
+          <div class="p2-section-title">🔔 إشعارات Discord Webhook التلقائية (تنبيهات القيادة اليومية)</div>
+          <span class="p2-badge ${dc.webhookConfigured ? "iraq" : "enemy"}">${dc.webhookConfigured ? `مربوط ✓ (${esc(dc.webhookMasked || "آمن")})` : "غير مربوط بعد"}</span>
+        </div>
+
+        <div class="p2-note" style="border-color:rgba(56,189,248,0.4)">
+          <strong>🛡️ تنبيه أمني مهم (بدون إيميل أو كلمة مرور أو توكن حسابك!):</strong> لا تشارك أبداً إيميل ديسكورد أو كلمة السر أو التوكن الشخصي مع أي موقع.
+          لربط التنبيهات بأمان خلال 30 ثانية داخل سيرفرك: افتح <strong>إعدادات القناة ⚙️ ← التكاملات (Integrations) ← Webhooks ← Webhook جديد ← انسخ Webhook URL</strong> وألصقه بالأسفل.
+        </div>
+
+        <div class="p1-kpi-grid" style="margin-bottom:12px">
+          <div class="p1-kpi ${ls.lowPillsTriggered ? "crimson" : "emerald"}">
+            <span class="p1-kpi-label">💊 تغطية الحبوب الآن</span>
+            <span class="p1-kpi-val mono">${Number(ls.pillsCoveragePct ?? 0).toFixed(1)}%</span>
+            <span class="p1-kpi-sub">${ls.lowPillsTriggered ? `⚠️ أقل من ${dSet.minPillCoveragePct}%` : `الحد: ≥ ${dSet.minPillCoveragePct}%`}</span>
+          </div>
+          <div class="p1-kpi ${ls.activeBattlesCount > 0 ? "crimson" : "emerald"}">
+            <span class="p1-kpi-label">⚔️ معارك العراق المفتوحة</span>
+            <span class="p1-kpi-val mono">${fmt(ls.activeBattlesCount || 0)}</span>
+            <span class="p1-kpi-sub">${ls.activeBattlesCount > 0 ? "توجد جبهة عراقية نشطة!" : "لا توجد معارك حالياً"}</span>
+          </div>
+          <div class="p1-kpi ${ls.lowOilTriggered ? "crimson" : "cyan"}">
+            <span class="p1-kpi-label">🛢️ مراقبة مخزون النفط</span>
+            <span class="p1-kpi-val mono">${ls.oilDaysRemaining !== null && ls.oilDaysRemaining !== undefined ? `${ls.oilDaysRemaining} يوم` : "—"}</span>
+            <span class="p1-kpi-sub">${ls.lowOilTriggered ? `🚨 أقل من ${dSet.minOilDays} أيام!` : `تنبيه إذا قل عن ${dSet.minOilDays} أيام`}</span>
+          </div>
+          <div class="p1-kpi gold">
+            <span class="p1-kpi-label">✈️ رصد التحركات</span>
+            <span class="p1-kpi-val mono">${dSet.notifyImmigration ? "مفعّل" : "متوقف"}</span>
+            <span class="p1-kpi-sub">مع الكرون اليومي + زر فوري</span>
+          </div>
+        </div>
+
+        <div class="p2-discord-form">
+          <div class="p2-field" style="grid-column:1 / -1">
+            <label>رابط Discord Webhook URL (اتركه فارغاً للإبقاء على الرابط المحفوظ إن وُجد)</label>
+            <input type="url" id="p2-dc-url" class="p2-input mono" dir="ltr" placeholder="https://discord.com/api/webhooks/123456789/..." value="${esc(p2.discord.webhookInput)}" />
+          </div>
+          <div class="p2-field">
+            <label>حد تنبيه تغطية الحبوب (%)</label>
+            <input type="number" min="5" max="95" id="p2-dc-pills" class="p2-input mono" value="${esc(dSet.minPillCoveragePct)}" />
+          </div>
+          <div class="p2-field">
+            <label>حد تنبيه مخزون النفط (أيام)</label>
+            <input type="number" min="0.5" max="30" step="0.5" id="p2-dc-oil" class="p2-input mono" value="${esc(dSet.minOilDays)}" />
+          </div>
+          <div class="p2-dc-checks">
+            <label><input type="checkbox" id="p2-dc-chk-pills" ${dSet.notifyLowPills ? "checked" : ""} /> تنبيه نزول الحبوب</label>
+            <label><input type="checkbox" id="p2-dc-chk-battles" ${dSet.notifyNewBattles ? "checked" : ""} /> تنبيه فتح معركة عراقية</label>
+            <label><input type="checkbox" id="p2-dc-chk-oil" ${dSet.notifyLowOil ? "checked" : ""} /> تنبيه النفط &lt; 3 أيام</label>
+            <label><input type="checkbox" id="p2-dc-chk-imm" ${dSet.notifyImmigration ? "checked" : ""} /> نشرة التحركات اليومية</label>
+          </div>
+        </div>
+
+        <div class="p2-btn-row" style="margin-top:12px">
+          <button type="button" class="btn-primary" id="p2-dc-save" ${p2.discord.saving ? "disabled" : ""}>${p2.discord.saving ? "جاري الحفظ..." : "💾 حفظ إعدادات ديسكورد"}</button>
+          <button type="button" class="p2-btn-ghost" id="p2-dc-test" ${p2.discord.testing ? "disabled" : ""}>${p2.discord.testing ? "جاري الاختبار..." : "🧪 إرسال رسالة تجربة"}</button>
+          <button type="button" class="p2-btn-ghost" id="p2-dc-run" ${p2.discord.running ? "disabled" : ""}>${p2.discord.running ? "جاري الفحص..." : "📣 فحص وإرسال التقرير الآن"}</button>
+          ${dc.webhookConfigured && dc.webhookSource === "db" ? `<button type="button" class="p2-btn-ghost" id="p2-dc-clear" style="color:#f87171">🗑️ مسح الرابط</button>` : ""}
+        </div>
+
+        ${Array.isArray(dc.sentLog) && dc.sentLog.length ? `
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle)">
+            <div style="font-size:0.78rem;font-weight:800;color:var(--text-muted);margin-bottom:6px">🕘 آخر الإشعارات المرسلة لديسكورد:</div>
+            <div class="p1-soon-list" style="margin:0">
+              ${dc.sentLog.slice(0, 8).map((l) => `<span class="p1-soon-pill"><strong>${esc(l.title)}</strong> <span class="muted">${timeAgo(l.sentAt)}</span></span>`).join("")}
+            </div>
+          </div>` : ""}
+      </section>
     `;
+      })()}`;
 
     // Conquest Pathfinder view
     const resKeys = Object.keys(pathfinder.resourceMeta || {});
@@ -1261,17 +1560,66 @@
   }
 
   function renderMigration() {
+    if (!p2.migrationImm && !p2.migrationImmLoading) {
+      setTimeout(() => fetchP2Immigration(), 0);
+    }
     const m = p2.intel.migration;
+    const imm = p2.migrationImm;
+    const isum = imm?.summary || null;
+
     return `
-      <p class="p2-note">ℹ️ ${esc(m.sourceNote)}</p>
+      <div class="p2-section-head">
+        <p class="p2-note" style="margin:0;flex:1">ℹ️ ${esc(m.sourceNote)}</p>
+        <button type="button" class="btn-primary" id="p2-open-imm-tab">✈️ فتح تبويب التحركات والتجنيد + إشعار ديسكورد</button>
+      </div>
       <div class="p1-kpi-grid">
         <div class="p1-kpi emerald"><span class="p1-kpi-label">إجمالي السكان</span><span class="p1-kpi-val mono">${fmt(m.totalPopulation)}</span><span class="p1-kpi-sub">الترتيب العالمي للنشطين: #${m.activePopRank || "—"}</span></div>
         <div class="p1-kpi gold"><span class="p1-kpi-label">المواطنون النشطون</span><span class="p1-kpi-val mono">${fmt(m.activePopulation)}</span><span class="p1-kpi-sub">نسبة النشاط: ${m.activeRatio}%</span></div>
-        <div class="p1-kpi cyan"><span class="p1-kpi-label">انضمام جديد (24س / 7ي)</span><span class="p1-kpi-val mono">${fmt(m.joins24h)} / ${fmt(m.joins7d)}</span><span class="p1-kpi-sub">آخر 14 يوم: ${fmt(m.joins14d)} (عيّنة ${fmt(m.sampledJoinRows)})</span></div>
-        <div class="p1-kpi ${m.unrestBar > m.unrestMax * 0.5 ? "crimson" : ""}"><span class="p1-kpi-label">مؤشر الاضطراب</span><span class="p1-kpi-val mono">${fmt(m.unrestBar)}</span><span class="p1-kpi-sub">من أصل ${fmt(m.unrestMax)}</span></div>
+        <div class="p1-kpi cyan"><span class="p1-kpi-label">منضمون جدد (24س / 7ي)</span><span class="p1-kpi-val mono">${fmt(isum ? isum.joined24h : m.joins24h)} / ${fmt(isum ? isum.joined7d : m.joins7d)}</span><span class="p1-kpi-sub">آخر 14 يوم: ${fmt(isum ? isum.joined14d : m.joins14d)}</span></div>
+        <div class="p1-kpi crimson"><span class="p1-kpi-label">مغادرون وتغيير جنسية</span><span class="p1-kpi-val mono">${isum ? fmt(isum.departedTotal) : "…"}</span><span class="p1-kpi-sub">${isum ? `وافدون بدون MU: ${fmt(isum.unrecruitedArrivals)}` : "جاري المسح الحي..."}</span></div>
       </div>
 
-      <section class="p2-card">
+      ${imm ? `
+        <div class="p2-grid-2">
+          <section class="p2-card" style="margin:0">
+            <div class="p2-section-title" style="margin-bottom:8px">🟢 أحدث المنضمين والمهاجرين للعراق (${(imm.joined || []).length})</div>
+            <div class="p2-table-scroll">
+              <table class="p2-table">
+                <thead><tr><th>اللاعب</th><th>التصنيف</th><th>المستوى</th><th>الوحدة</th></tr></thead>
+                <tbody>
+                  ${(imm.joined || []).slice(0, 12).map((j) => `
+                    <tr>
+                      <td><strong>${esc(j.username)}</strong></td>
+                      <td><span class="p2-badge ${j.isTransfer ? "pasta" : "iraq"}">${esc(j.movementKind)}</span></td>
+                      <td class="mono">L${j.level}</td>
+                      <td>${j.muName ? esc(j.muName) : `<span class="p2-badge gold">بدون MU</span>`}</td>
+                    </tr>
+                  `).join("") || `<tr><td colspan="4" class="muted">لا توجد حركات انضمام حديثة.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="p2-card" style="margin:0">
+            <div class="p2-section-title" style="margin-bottom:8px">🔴 أحدث المغادرين ودول وجهتهم (${(imm.departed || []).length})</div>
+            <div class="p2-table-scroll">
+              <table class="p2-table">
+                <thead><tr><th>اللاعب</th><th>الدولة الجديدة</th><th>المستوى</th><th>الضرر الأسبوعي</th></tr></thead>
+                <tbody>
+                  ${(imm.departed || []).slice(0, 12).map((d) => `
+                    <tr>
+                      <td><strong>${esc(d.username)}</strong></td>
+                      <td>${d.newCountryCode ? `<img src="${flagUrl(d.newCountryCode)}" class="flag-xs" /> ` : ""}<span class="crimson-text">${esc(d.newCountryName)}</span></td>
+                      <td class="mono">L${d.level}</td>
+                      <td class="mono gold-text">${fmtShort(d.weeklyDmg)}</td>
+                    </tr>
+                  `).join("") || `<tr><td colspan="4" class="muted">لا توجد مغادرات مرصودة ✅</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>` : ""}
+
+      <section class="p2-card" style="margin-top:14px">
         <div class="p2-section-title" style="margin-bottom:10px">📈 تدفق المواطنين الجدد اليومي (آخر 14 يوم)</div>
         ${renderBarChart14(m.dailyArrivals, (d) => d.count, "cyan", fmt)}
       </section>
@@ -1541,9 +1889,12 @@
       { label: "المتبرعون", sub: "داعمو العراق", action: () => p2.helpers.switchTab("donors") },
       { label: "اللاعبون", sub: "قائمة اللاعبين", action: () => p2.helpers.switchTab("players") },
       { label: "الجاهزية والوحدات", sub: "الحبوب والـ MU", action: () => p2.helpers.switchTab("readiness") },
+      { label: "منحنيات 7 / 30 يوم", sub: "الحبوب وإيرادات الخزينة يومياً", action: () => { window.Phase1?.openTrends?.(); p2.helpers.switchTab("readiness"); } },
+      { label: "التحركات والتجنيد", sub: "رصد المنضمين والمغادرين ودولهم", action: () => { window.Phase1?.openImmigration?.(); p2.helpers.switchTab("readiness"); } },
       { label: "رادار اللوت", sub: "أسهل لوت وبونتي", action: () => p2.helpers.switchTab("radar") },
       { label: "مدقق الجدد", sub: "فحص الأخطاء وغير المتبرعين", action: () => p2.helpers.switchTab("newcomers") },
       { label: "المواجهات (VS)", sub: "مقارنة مع صورة PNG", action: () => p2.helpers.switchTab("versus") },
+      { label: "صيانة النفط + إشعارات ديسكورد", sub: "حاسبة النفط والـ Webhook التلقائي", action: () => { p2.strategySub = "burn"; p2.helpers.switchTab("strategy"); } },
       { label: "التوسع والموارد", sub: "الورق والنفط + Pathfinder + NAP", action: () => p2.helpers.switchTab("strategy") },
       { label: "التحليلات والمشاهير", sub: "Heatmap / هجرة / ثروة / 14 يوم", action: () => p2.helpers.switchTab("analytics") },
       { label: "المحاكي والاقتصاد", sub: "محاكي قتال 8h/24h + G/PP", action: () => p2.helpers.switchTab("sim") },
@@ -1885,6 +2236,67 @@
         p2.helpers.switchTab("versus");
         runVersus("player", me === target ? "Jack88" : me, target);
       });
+    });
+
+    // Oil Maintenance Simulator + Discord Webhook Control Center
+    const importOilBtn = root.querySelector("#p2-import-oil-btn");
+    if (importOilBtn) importOilBtn.addEventListener("click", importOilCompanies);
+    const oilProdInp = root.querySelector("#p2-oil-prod-input");
+    if (oilProdInp) {
+      oilProdInp.addEventListener("input", (e) => {
+        p2.oilCalc.oilProdPerDay = Math.max(0, Number(e.target.value || 0));
+        const pos = e.target.selectionStart;
+        p2.helpers.rerender();
+        const next = document.getElementById("p2-oil-prod-input");
+        if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+      });
+    }
+    root.querySelectorAll("[data-p2-bld-toggle]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        p2.oilCalc.toggled[chk.dataset.p2BldToggle] = Boolean(chk.checked);
+        p2.helpers.rerender();
+      });
+    });
+    const oilAllOn = root.querySelector("#p2-oil-all-on");
+    if (oilAllOn) oilAllOn.addEventListener("click", () => {
+      (p2.intel?.burn?.buildings || []).forEach((b, i) => { p2.oilCalc.toggled[`${b.regionName}:${b.upgradeType}:${i}`] = true; });
+      p2.helpers.rerender();
+    });
+    const oilAllOff = root.querySelector("#p2-oil-all-off");
+    if (oilAllOff) oilAllOff.addEventListener("click", () => {
+      (p2.intel?.burn?.buildings || []).forEach((b, i) => { p2.oilCalc.toggled[`${b.regionName}:${b.upgradeType}:${i}`] = false; });
+      p2.helpers.rerender();
+    });
+    const oilReset = root.querySelector("#p2-oil-reset");
+    if (oilReset) oilReset.addEventListener("click", () => { p2.oilCalc.toggled = {}; p2.helpers.rerender(); });
+
+    const dcUrlInp = root.querySelector("#p2-dc-url");
+    if (dcUrlInp) dcUrlInp.addEventListener("input", (e) => { p2.discord.webhookInput = e.target.value; });
+
+    const readDcForm = () => ({
+      webhookUrl: root.querySelector("#p2-dc-url")?.value?.trim() || undefined,
+      settings: {
+        minPillCoveragePct: Number(root.querySelector("#p2-dc-pills")?.value || 40),
+        minOilDays: Number(root.querySelector("#p2-dc-oil")?.value || 3),
+        notifyLowPills: Boolean(root.querySelector("#p2-dc-chk-pills")?.checked),
+        notifyNewBattles: Boolean(root.querySelector("#p2-dc-chk-battles")?.checked),
+        notifyLowOil: Boolean(root.querySelector("#p2-dc-chk-oil")?.checked),
+        notifyImmigration: Boolean(root.querySelector("#p2-dc-chk-imm")?.checked),
+      },
+    });
+    const dcSave = root.querySelector("#p2-dc-save");
+    if (dcSave) dcSave.addEventListener("click", () => saveDiscordSettings(readDcForm()));
+    const dcTest = root.querySelector("#p2-dc-test");
+    if (dcTest) dcTest.addEventListener("click", () => triggerDiscordAction("test", { webhookUrl: root.querySelector("#p2-dc-url")?.value?.trim() || undefined }));
+    const dcRun = root.querySelector("#p2-dc-run");
+    if (dcRun) dcRun.addEventListener("click", () => triggerDiscordAction("run", { forceSummary: true }));
+    const dcClear = root.querySelector("#p2-dc-clear");
+    if (dcClear) dcClear.addEventListener("click", () => saveDiscordSettings({ clearWebhook: true }));
+
+    const openImmBtn = root.querySelector("#p2-open-imm-tab");
+    if (openImmBtn) openImmBtn.addEventListener("click", () => {
+      window.Phase1?.openImmigration?.();
+      p2.helpers.switchTab("readiness");
     });
 
     // Analytics

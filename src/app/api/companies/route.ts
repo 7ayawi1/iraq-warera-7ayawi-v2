@@ -228,6 +228,16 @@ async function scanCompanies(owners: string[], headers: Record<string, string>) 
     byCountryMap[ck].value += c.estimatedValue;
   }
 
+  const oilCompanies = all.filter((c) => c.type === "oil");
+  const oilInside = oilCompanies.filter((c) => c.insideIraq);
+  const oilSummary = {
+    count: oilCompanies.length,
+    insideIraq: oilInside.length,
+    outsideIraq: oilCompanies.length - oilInside.length,
+    totalProduction: Math.round(oilCompanies.reduce((s, c) => s + Number(c.production || 0), 0) * 10) / 10,
+    insideProduction: Math.round(oilInside.reduce((s, c) => s + Number(c.production || 0), 0) * 10) / 10,
+  };
+
   return {
     total: all.length,
     totalDiscoveredIds: uniqueCompanyIds.length,
@@ -236,6 +246,7 @@ async function scanCompanies(owners: string[], headers: Record<string, string>) 
     requestedOwners: owners.length,
     totalEstimatedValue: Math.round(totalValue * 100) / 100,
     totalProduction: Math.round(totalProduction * 100) / 100,
+    oilSummary,
     byType: Object.values(byTypeMap).sort((a, b) => b.count - a.count),
     byCountry: Object.values(byCountryMap).sort((a, b) => b.count - a.count).slice(0, 20),
     topCompanies: [...all].sort((a, b) => b.estimatedValue - a.estimatedValue).slice(0, 40),

@@ -473,4 +473,32 @@
   border-right: 3px solid var(--gold);
   line-height: 1.5;
 }
+.p4-tag-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.p4-tag-chip {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+.p4-tag-chip:hover {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+  background: rgba(212, 165, 58, 0.14);
+}
+.p4-editor-tag {
+  color: var(--cyan);
+  font-weight: 700;
+}
 

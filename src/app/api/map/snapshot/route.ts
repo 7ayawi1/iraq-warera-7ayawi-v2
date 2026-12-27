@@ -10,6 +10,11 @@ import {
   upstreamHeaders,
   verifyLeaderToken,
 } from "@/lib/warera";
+import {
+  evaluateAndDispatchAlerts,
+  gatherLiveIraqAlertSnapshot,
+  syncAndLoadImmigration,
+} from "@/lib/alerts-and-metrics";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -176,13 +181,27 @@ export async function GET(req: NextRequest) {
       DELETE FROM map_snapshots
       WHERE country_id = ${IRAQ_ID} AND taken_at < NOW() - INTERVAL '90 days'
     `);
-    // Also sync presidential term inside the same daily Hobby cron!
+    // Also sync presidential term, daily metrics, immigration, and Discord alerts inside the same daily Hobby cron!
     const presidentSync = await syncPresidentTerm(headers);
+    const [dailyRes, immRes] = await Promise.allSettled([
+      gatherLiveIraqAlertSnapshot(headers, true),
+      syncAndLoadImmigration(headers, true),
+    ]);
+    const discordAlert = await evaluateAndDispatchAlerts({
+      reqHeaders: headers,
+      sendNewOnly: true,
+      includeImmigration: true,
+      triggerSource: "cron",
+    }).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+
     return Response.json({
       ok: true,
       iraqRegions: iraqRegs.length,
       totalRegions: Object.keys(ownership).length,
       presidentSync,
+      dailyMetricsRecorded: dailyRes.status === "fulfilled",
+      immigrationSynced: immRes.status === "fulfilled",
+      discordAlert,
     });
   } catch (e) {
     return Response.json(

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, pickKey, upstreamHeaders } from "@/lib/warera";
+import { AI_KNOWLEDGE_BASE, buildQuickAnswer, matchKnowledge } from "@/lib/ai-knowledge";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 55;
@@ -52,7 +53,7 @@ async function fetchFullArticleById(articleId: string, headers: Record<string, s
   const r = await fetchWithTimeout(
     `${WARERA_TRPC}/article.getArticleById?input=${encodeURIComponent(JSON.stringify({ articleId }))}`,
     { headers },
-    15000,
+    10000,
   ).catch(() => null);
   if (!r?.ok) return null;
   const a = (await r.json().catch(() => null))?.result?.data;
@@ -71,65 +72,93 @@ async function fetchFullArticleById(articleId: string, headers: Record<string, s
   return out;
 }
 
-async function fetchLiveMarketPrices(headers: Record<string, string>) {
+async function fetchLiveMarketPrices(headers: Record<string, string>, maxWaitMs = 3200) {
   const ck = "ai:market:prices";
+  const staleCk = "ai:market:prices:stale";
   const hit = cacheGet<Record<string, number>>(ck);
   if (hit) return hit;
-  try {
-    const r = await fetchWithTimeout(`${WARERA_TRPC}/itemTrading.getPrices?input=${encodeURIComponent("{}")}`, { headers }, 10000);
-    if (!r.ok) return null;
-    const raw = (await r.json().catch(() => null))?.result?.data;
-    if (!raw || typeof raw !== "object") return null;
-    const keep = [
-      "grain", "fish", "livestock", "bread", "steak", "cookedFish",
-      "iron", "wood", "limestone", "concrete", "steel", "lead",
-      "petroleum", "oil", "paper", "coca", "cocain",
-      "lightAmmo", "ammo", "heavyAmmo", "case1", "case2",
-    ];
-    const out: Record<string, number> = {};
-    for (const k of keep) {
-      if (raw[k] != null && Number.isFinite(Number(raw[k]))) {
-        out[k] = Math.round(Number(raw[k]) * 1000) / 1000;
+  const stale = cacheGet<Record<string, number>>(staleCk);
+
+  const task = (async () => {
+    try {
+      const r = await fetchWithTimeout(`${WARERA_TRPC}/itemTrading.getPrices?input=${encodeURIComponent("{}")}`, { headers }, 8000);
+      if (!r.ok) return null;
+      const raw = (await r.json().catch(() => null))?.result?.data;
+      if (!raw || typeof raw !== "object") return null;
+      const keep = [
+        "grain", "fish", "livestock", "bread", "steak", "cookedFish",
+        "iron", "wood", "limestone", "concrete", "steel", "lead",
+        "petroleum", "oil", "paper", "coca", "cocain",
+        "lightAmmo", "ammo", "heavyAmmo", "case1", "case2",
+      ];
+      const out: Record<string, number> = {};
+      for (const k of keep) {
+        if (raw[k] != null && Number.isFinite(Number(raw[k]))) {
+          out[k] = Math.round(Number(raw[k]) * 1000) / 1000;
+        }
       }
+      if (Object.keys(out).length) {
+        cacheSet(ck, out, 5 * 60 * 1000);
+        cacheSet(staleCk, out, 60 * 60 * 1000);
+      }
+      return Object.keys(out).length ? out : null;
+    } catch {
+      return null;
     }
-    if (Object.keys(out).length) cacheSet(ck, out, 5 * 60 * 1000);
-    return Object.keys(out).length ? out : null;
-  } catch {
-    return null;
+  })();
+
+  if (stale) {
+    // Stale-while-revalidate: instant return, refresh in background!
+    void task;
+    return stale;
   }
+  return Promise.race([task, new Promise<null>((res) => setTimeout(() => res(null), maxWaitMs))]);
 }
 
-async function fetchQuickLivePulse(headers: Record<string, string>) {
+async function fetchQuickLivePulse(headers: Record<string, string>, maxWaitMs = 3200) {
   const ck = "ai:iraq:pulse";
+  const staleCk = "ai:iraq:pulse:stale";
   const hit = cacheGet<AnyObj>(ck);
   if (hit) return hit;
+  const stale = cacheGet<AnyObj>(staleCk);
 
-  try {
-    const [cRes, bRes] = await Promise.all([
-      fetchWithTimeout(`${WARERA_TRPC}/country.getAllCountries?input=${encodeURIComponent("{}")}`, { headers }, 10000).catch(() => null),
-      fetchWithTimeout(`${WARERA_TRPC}/battle.getBattles?input=${encodeURIComponent(JSON.stringify({ isActive: true, limit: 50 }))}`, { headers }, 10000).catch(() => null),
-    ]);
-    const countries: AnyObj[] = cRes?.ok ? ((await cRes.json().catch(() => null))?.result?.data || []) : [];
-    const iraq = countries.find((c) => c?._id === IRAQ_ID || c?.code === "iq");
-    const battles: AnyObj[] = bRes?.ok ? ((await bRes.json().catch(() => null))?.result?.data?.items || []) : [];
-    const iraqBattles = battles.filter((b) => b?.attacker?.country === IRAQ_ID || b?.defender?.country === IRAQ_ID);
-    const pulse = iraq
-      ? {
-          country: iraq.name,
-          money: Math.round(Number(iraq.money || 0)),
-          population: Number(iraq.currentPopulation || 0),
-          activePopulation: Number(iraq.rankings?.countryActivePopulation?.value || 0),
-          development: Math.round(Number(iraq.currentDevelopment || 0)),
-          taxes: iraq.taxes || {},
-          activeBattlesTotal: battles.length,
-          iraqActiveBattles: iraqBattles.length,
-        }
-      : null;
-    if (pulse) cacheSet(ck, pulse, 2 * 60 * 1000);
-    return pulse;
-  } catch {
-    return null;
+  const task = (async () => {
+    try {
+      const [cRes, bRes] = await Promise.all([
+        fetchWithTimeout(`${WARERA_TRPC}/country.getAllCountries?input=${encodeURIComponent("{}")}`, { headers }, 8000).catch(() => null),
+        fetchWithTimeout(`${WARERA_TRPC}/battle.getBattles?input=${encodeURIComponent(JSON.stringify({ isActive: true, limit: 50 }))}`, { headers }, 8000).catch(() => null),
+      ]);
+      const countries: AnyObj[] = cRes?.ok ? ((await cRes.json().catch(() => null))?.result?.data || []) : [];
+      const iraq = countries.find((c) => c?._id === IRAQ_ID || c?.code === "iq");
+      const battles: AnyObj[] = bRes?.ok ? ((await bRes.json().catch(() => null))?.result?.data?.items || []) : [];
+      const iraqBattles = battles.filter((b) => b?.attacker?.country === IRAQ_ID || b?.defender?.country === IRAQ_ID);
+      const pulse = iraq
+        ? {
+            country: iraq.name,
+            money: Math.round(Number(iraq.money || 0)),
+            population: Number(iraq.currentPopulation || 0),
+            activePopulation: Number(iraq.rankings?.countryActivePopulation?.value || 0),
+            development: Math.round(Number(iraq.currentDevelopment || 0)),
+            taxes: iraq.taxes || {},
+            activeBattlesTotal: battles.length,
+            iraqActiveBattles: iraqBattles.length,
+          }
+        : null;
+      if (pulse) {
+        cacheSet(ck, pulse, 2 * 60 * 1000);
+        cacheSet(staleCk, pulse, 30 * 60 * 1000);
+      }
+      return pulse;
+    } catch {
+      return null;
+    }
+  })();
+
+  if (stale) {
+    void task;
+    return stale;
   }
+  return Promise.race([task, new Promise<null>((res) => setTimeout(() => res(null), maxWaitMs))]);
 }
 
 interface GuideMeta {
@@ -144,11 +173,16 @@ interface GuideMeta {
   createdAt: string | null;
 }
 
-/** Dynamically pulls top English & latest Arabic WarEra guides so the AI continuously learns real strategies & economics */
-async function fetchArticleKnowledge(headers: Record<string, string>): Promise<{ guides: GuideMeta[]; lastLearnedAt: number }> {
+/** Dynamically pulls top English & latest Arabic WarEra guides (stale-while-revalidate so chat never stalls!) */
+async function fetchArticleKnowledge(
+  headers: Record<string, string>,
+  opts: { allowWait?: boolean; maxWaitMs?: number } = {},
+): Promise<{ guides: GuideMeta[]; lastLearnedAt: number }> {
   const ck = "ai:knowledge:guides:v1";
+  const staleCk = "ai:knowledge:guides:v1:stale";
   const hit = cacheGet<{ guides: GuideMeta[]; lastLearnedAt: number }>(ck);
   if (hit) return hit;
+  const stale = cacheGet<{ guides: GuideMeta[]; lastLearnedAt: number }>(staleCk);
 
   const parseItems = (json: AnyObj | null): GuideMeta[] => {
     const raw = json?.result?.data;
@@ -165,56 +199,73 @@ async function fetchArticleKnowledge(headers: Record<string, string>): Promise<{
           likes: Number(a.stats?.likes ?? a.likes ?? 0),
           url: `https://app.warera.io/article/${encodeURIComponent(a._id)}`,
           preview: plain.slice(0, 220),
-          excerpt: plain.slice(0, 1100),
+          excerpt: plain.slice(0, 850),
           createdAt: a.publishedAt || a.createdAt || null,
         };
       });
   };
 
-  try {
-    const [enRes, arRes] = await Promise.all([
-      fetchWithTimeout(
-        `${WARERA_TRPC}/article.getArticlesPaginated?input=${encodeURIComponent(JSON.stringify({ limit: 10, type: "top", categories: ["guide"], languages: ["en"] }))}`,
-        { headers },
-        12000,
-      ).catch(() => null),
-      fetchWithTimeout(
-        `${WARERA_TRPC}/article.getArticlesPaginated?input=${encodeURIComponent(JSON.stringify({ limit: 8, type: "last", categories: ["guide"], languages: ["ar"] }))}`,
-        { headers },
-        12000,
-      ).catch(() => null),
-    ]);
+  const task = (async () => {
+    try {
+      const [enRes, arRes] = await Promise.all([
+        fetchWithTimeout(
+          `${WARERA_TRPC}/article.getArticlesPaginated?input=${encodeURIComponent(JSON.stringify({ limit: 10, type: "top", categories: ["guide"], languages: ["en"] }))}`,
+          { headers },
+          9000,
+        ).catch(() => null),
+        fetchWithTimeout(
+          `${WARERA_TRPC}/article.getArticlesPaginated?input=${encodeURIComponent(JSON.stringify({ limit: 8, type: "last", categories: ["guide"], languages: ["ar"] }))}`,
+          { headers },
+          9000,
+        ).catch(() => null),
+      ]);
 
-    const enGuides = enRes?.ok ? parseItems(await enRes.json().catch(() => null)) : [];
-    const arGuides = arRes?.ok ? parseItems(await arRes.json().catch(() => null)) : [];
+      const enGuides = enRes?.ok ? parseItems(await enRes.json().catch(() => null)) : [];
+      const arGuides = arRes?.ok ? parseItems(await arRes.json().catch(() => null)) : [];
 
-    // Deduplicate while keeping top English economic/progression guides + latest Arabic guides
-    const seen = new Set<string>();
-    const combined: GuideMeta[] = [];
-    for (const g of [...enGuides, ...arGuides]) {
-      if (seen.has(g.id)) continue;
-      seen.add(g.id);
-      combined.push(g);
+      const seen = new Set<string>();
+      const combined: GuideMeta[] = [];
+      for (const g of [...enGuides, ...arGuides]) {
+        if (seen.has(g.id)) continue;
+        seen.add(g.id);
+        combined.push(g);
+      }
+
+      const result = { guides: combined, lastLearnedAt: Date.now() };
+      if (combined.length) {
+        cacheSet(ck, result, 20 * 60 * 1000);
+        cacheSet(staleCk, result, 6 * 60 * 60 * 1000);
+      }
+      return result;
+    } catch {
+      return { guides: [], lastLearnedAt: Date.now() };
     }
+  })();
 
-    const result = { guides: combined, lastLearnedAt: Date.now() };
-    if (combined.length) cacheSet(ck, result, 15 * 60 * 1000);
-    return result;
-  } catch {
+  if (stale) {
+    void task;
+    return stale;
+  }
+  if (opts.allowWait === false) {
+    void task;
     return { guides: [], lastLearnedAt: Date.now() };
   }
+  return Promise.race([
+    task,
+    new Promise<{ guides: GuideMeta[]; lastLearnedAt: number }>((res) =>
+      setTimeout(() => res({ guides: [], lastLearnedAt: Date.now() }), opts.maxWaitMs ?? 3000),
+    ),
+  ]);
 }
 
 const SYSTEM_INSTRUCTION = `أنت «المستشار الاستراتيجي والاقتصادي الذكي لموقع العراق — WarEra (تطوير 7ayawi)».
 دورك مساعدة رئيس جمهورية العراق والوزراء وقادة الوحدات العسكرية (MU) والمواطنين العراقيين في لعبة WarEra.
 
 قواعدك:
-1. أجب باللغة العربية الواضحة والعملية (بأسلوب احترافي قريب وودود، بلمسة عراقية خفيفة وطبيعية عند الحاجة).
-2. اعتمد فقط على الأرقام والبيانات الحية المرفقة في «السياق الحي» وأسعار السوق والأدلة المرجعية من مقالات WarEra؛ إذا لم تتوفر معلومة دقيقة فقل بوضوح إنها غير متوفرة ولا تختلق أرقاماً.
-3. استفد من «معرفة الأدلة والمقالات الحية (guideKnowledge)» عند تقديم النصائح الاقتصادية وتطوير الشركات وتوزيع العمال والعتاد ورفع المستوى؛ اذكر اسم الدليل أو المقال المرجعي ورابطه عند الاقتباس منه ليتمكن اللاعب من قراءته أو ترجمته.
-4. عند طلب مقال أو كايد، ارشح للمستخدم أفضل دليل حقيقي من القائمة المرفقة وقدّم شرحاً عملياً منظماً له.
-5. عند طلب إعلان أو أمر ديسكورد، صُغه بتنسيق Discord جاهز للنسخ (استخدم **للعناوين العريضة** والنقاط).
-6. مجالاتك الأساسية: المعارك والبونتي واللوت، الاقتصاد (G/PP، أسعار السوق الحية، شركات المواطنين، الخزينة، النفط والورق)، التوسع الاستراتيجي، تطوير اللاعبين الجدد وتوزيعهم على الوحدات العسكرية، والسياسة الداخلية.`;
+1. أجب باللغة العربية الواضحة والعملية وبإيجاز ذكي (بلمسة عراقية خفيفة وطبيعية عند الحاجة).
+2. اعتمد فقط على الأرقام والبيانات الحية المرفقة وبنك المعلومات الداخلي والأدلة المرجعية؛ إذا لم تتوفر معلومة دقيقة فقل بوضوح إنها غير متوفرة ولا تختلق أرقاماً.
+3. عند طلب مقال أو كايد، ارشح دليلاً حقيقياً من القائمة المرفقة وقدّم شرحاً عملياً منظماً.
+4. عند طلب إعلان أو أمر ديسكورد، صُغه بتنسيق Discord جاهز للنسخ (**عناوين عريضة** ونقاط).`;
 
 const TRANSLATE_SYSTEM_INSTRUCTION = `أنت «مترجم ومُحلّل مقالات وأدلة WarEra لموقع العراق (تطوير 7ayawi)».
 مهمتك تحويل مقالات وأدلة لعبة WarEra إلى محتوى عربي/عراقي عملي ومفهوم 100% للاعبين العراقيين.
@@ -226,19 +277,40 @@ const TRANSLATE_SYSTEM_INSTRUCTION = `أنت «مترجم ومُحلّل مقا�
    - **العنوان بالعربي/العراقي**
    - **الملخص السريع (بسطرين أو ثلاثة)**
    - **الترجمة / الشرح التفصيلي المنظّم** (حافظ على المعادلات والنصائح والأرقام كما وردت)
-   - **شلون تستفيد منها في العراق حالياً؟** (اربط النصيحة بأسعار السوق الحية أو وضع العراق المرفق إذا كان المقال اقتصادياً/استراتيجياً)
+   - **شلون تستفيد منها في العراق حالياً؟**
    - **نسخة مختصرة جاهزة للنشر في ديسكورد**`;
 
 export async function GET(req: NextRequest) {
   const configured = Boolean((process.env.GEMINI_API_KEY || "").trim());
   const wantsGuides = req.nextUrl.searchParams.get("guides") === "1";
+  const wantsKb = req.nextUrl.searchParams.get("kb") === "1";
+
+  // Instant <5ms path for built-in Knowledge Bank
+  if (wantsKb) {
+    const pulse = cacheGet<AnyObj>("ai:iraq:pulse") || cacheGet<AnyObj>("ai:iraq:pulse:stale");
+    const prices = cacheGet<Record<string, number>>("ai:market:prices") || cacheGet<Record<string, number>>("ai:market:prices:stale");
+    const guidesHit = cacheGet<{ guides: GuideMeta[]; lastLearnedAt: number }>("ai:knowledge:guides:v1")
+      || cacheGet<{ guides: GuideMeta[]; lastLearnedAt: number }>("ai:knowledge:guides:v1:stale");
+    return Response.json({
+      configured,
+      model: MODEL,
+      kbCount: AI_KNOWLEDGE_BASE.length,
+      guidesCount: guidesHit?.guides.length || 0,
+      pricesLoaded: Boolean(prices),
+      livePulse: pulse || null,
+      livePrices: prices || null,
+      knowledgeBase: AI_KNOWLEDGE_BASE,
+    });
+  }
+
   const headers = upstreamHeaders(pickKey(req));
-  const knowledge = await fetchArticleKnowledge(headers);
-  const prices = cacheGet<Record<string, number>>("ai:market:prices");
+  const knowledge = await fetchArticleKnowledge(headers, { allowWait: wantsGuides, maxWaitMs: 6500 });
+  const prices = cacheGet<Record<string, number>>("ai:market:prices") || cacheGet<Record<string, number>>("ai:market:prices:stale");
 
   return Response.json({
     configured,
     model: MODEL,
+    kbCount: AI_KNOWLEDGE_BASE.length,
     guidesCount: knowledge.guides.length,
     pricesLoaded: Boolean(prices),
     lastLearnedAt: knowledge.lastLearnedAt,
@@ -260,19 +332,35 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => null);
+  const action = typeof body?.action === "string" ? body.action.trim() : "chat";
+
+  /* ============ ACTION 0: INSTANT LOCAL KNOWLEDGE BANK (<50ms, ZERO GEMINI CALL) ============ */
+  if (action === "quick_answer") {
+    const query = typeof body?.message === "string" ? body.message.trim().slice(0, 600) : "";
+    const pulse = cacheGet<AnyObj>("ai:iraq:pulse") || cacheGet<AnyObj>("ai:iraq:pulse:stale");
+    const prices = cacheGet<Record<string, number>>("ai:market:prices") || cacheGet<Record<string, number>>("ai:market:prices:stale");
+    const qa = buildQuickAnswer(query, pulse, prices);
+    return Response.json({
+      ok: true,
+      instant: true,
+      matched: qa.matched,
+      reply: qa.reply,
+      cards: qa.cards,
+    });
+  }
+
   const ai = createClient();
   if (!ai) {
     return Response.json(
       {
-        error: "مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مضاف في إعدادات الخادم بعد. أضفه في Vercel (Environment Variables) لتفعيل المحادثة الحية وترجمة المقالات.",
+        error: "مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مضاف في إعدادات الخادم بعد. يمكنك استخدام تبويب «🧠 بنك المعلومات» فوراً!",
         code: "MISSING_API_KEY",
       },
       { status: 503 },
     );
   }
 
-  const body = await req.json().catch(() => null);
-  const action = typeof body?.action === "string" ? body.action.trim() : "chat";
   const headers = upstreamHeaders(pickKey(req));
 
   /* ============ ACTION 1: TRANSLATE & IRAQI-IZE ARTICLE / GUIDE ============ */
@@ -280,7 +368,7 @@ export async function POST(req: NextRequest) {
     const rawArticleId = typeof body?.articleId === "string" ? body.articleId.trim() : "";
     const style = ["auto", "iraqi", "fusha", "summary"].includes(body?.style) ? String(body.style) : "auto";
     let title = typeof body?.title === "string" ? body.title.trim().slice(0, 200) : "";
-    let sourceText = typeof body?.text === "string" ? body.text.trim().slice(0, 9500) : "";
+    let sourceText = typeof body?.text === "string" ? body.text.trim().slice(0, 8500) : "";
     let articleUrl: string | null = null;
     let language = "";
 
@@ -288,7 +376,7 @@ export async function POST(req: NextRequest) {
       const full = await fetchFullArticleById(rawArticleId, headers);
       if (full && full.content) {
         title = full.title;
-        sourceText = full.content.slice(0, 9500);
+        sourceText = full.content.slice(0, 8500);
         articleUrl = full.url;
         language = full.language;
       }
@@ -306,8 +394,8 @@ export async function POST(req: NextRequest) {
 
     const isArabic = language === "ar" || (language !== "en" && detectIsArabic(title + "\n" + sourceText));
     const [livePulse, livePrices] = await Promise.all([
-      fetchQuickLivePulse(headers),
-      fetchLiveMarketPrices(headers),
+      fetchQuickLivePulse(headers, 2500),
+      fetchLiveMarketPrices(headers, 2500),
     ]);
 
     const styleNote =
@@ -325,7 +413,7 @@ export async function POST(req: NextRequest) {
       `الوضع المطلوب: ${styleNote}`,
       `لغة النص المكتشفة: ${isArabic ? "عربية (تعريق وشرح)" : `أجنبية (${language || "en"}) (ترجمة وتعريق)`}`,
       livePulse ? `نبض العراق الحي: خزينة $${livePulse.money}، تطوير ${livePulse.development}، نشطون ${livePulse.activePopulation}/${livePulse.population}.` : "",
-      livePrices ? `أسعار السوق الحية (مختصر): ${JSON.stringify(livePrices)}` : "",
+      livePrices ? `أسعار السوق الحية: ${JSON.stringify(livePrices)}` : "",
       title ? `عنوان المقال الأصلي: ${title}` : "",
       articleUrl ? `الرابط الأصلي: ${articleUrl}` : "",
       `\nنص المقال الكامل:\n${sourceText}`,
@@ -364,7 +452,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  /* ============ ACTION 2: STANDARD AI CHAT (GROUNDED IN LIVE DATA + ARTICLES + PRICES) ============ */
+  /* ============ ACTION 2: FAST HYBRID GEMINI CHAT (LEAN ~3.2KB CONTEXT + CACHE-FIRST) ============ */
   const message = typeof body?.message === "string" ? body.message.trim().slice(0, 2000) : "";
   if (!message) {
     return Response.json({ error: "يرجى كتابة سؤالك أولاً." }, { status: 400 });
@@ -373,42 +461,32 @@ export async function POST(req: NextRequest) {
   const rawHistory: unknown[] = Array.isArray(body?.history) ? body.history : [];
   const history = rawHistory
     .filter((h: any) => h && (h.role === "user" || h.role === "assistant") && typeof h.text === "string" && h.text.trim())
-    .slice(-8)
+    .slice(-6)
     .map((h: any) => ({
       role: h.role as "user" | "assistant",
-      text: String(h.text).trim().slice(0, 1500),
+      text: String(h.text).trim().slice(0, 1000),
     }));
 
   const clientContext = body?.context && typeof body.context === "object" ? body.context : {};
   const [livePulse, livePrices, knowledge] = await Promise.all([
-    fetchQuickLivePulse(headers),
-    fetchLiveMarketPrices(headers),
-    fetchArticleKnowledge(headers),
+    fetchQuickLivePulse(headers, 2500),
+    fetchLiveMarketPrices(headers, 2500),
+    fetchArticleKnowledge(headers, { allowWait: false }),
   ]);
 
-  // Feed economic/progression guide titles + excerpts of the top 4 guides so the AI learns from WarEra articles
-  const guideKnowledge = {
-    totalLoaded: knowledge.guides.length,
-    catalog: knowledge.guides.slice(0, 12).map((g) => ({
-      title: g.title,
-      lang: g.language,
-      likes: g.likes,
-      url: g.url,
-    })),
-    keyExcerpts: knowledge.guides.slice(0, 4).map((g) => ({
-      title: g.title,
-      lang: g.language,
-      url: g.url,
-      excerpt: g.excerpt.slice(0, 950),
-    })),
-  };
+  const kbMatches = matchKnowledge(message, 2).map((m) => ({
+    title: m.card.title,
+    facts: m.card.bullets.slice(0, 3),
+  }));
 
+  // Lean ~3.2KB context so Gemini responds significantly faster
   const contextJson = JSON.stringify({
     livePulse,
-    liveMarketPrices: livePrices,
-    guideKnowledge,
+    prices: livePrices,
+    kb: kbMatches.length ? kbMatches : undefined,
+    guides: knowledge.guides.slice(0, 6).map((g) => ({ title: g.title, lang: g.language, url: g.url })),
     ...clientContext,
-  }).slice(0, 13500);
+  }).slice(0, 3400);
 
   const inputSteps: Array<
     | { type: "user_input"; content: Array<{ type: "text"; text: string }> }
@@ -428,7 +506,7 @@ export async function POST(req: NextRequest) {
     content: [
       {
         type: "text",
-        text: `السياق الحي الحالي للعراق وأسعار السوق ومعرفة المقالات/الأدلة من WarEra:\n${contextJson}\n\nسؤال المستخدم:\n${message}`,
+        text: `سياق مختصر:\n${contextJson}\n\nالسؤال:\n${message}`,
       },
     ],
   });
@@ -457,6 +535,7 @@ export async function POST(req: NextRequest) {
       reply,
       model: MODEL,
       guidesLearned: knowledge.guides.length,
+      kbUsed: kbMatches.length,
     });
   } catch (e: any) {
     return handleAiError(e);

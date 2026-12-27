@@ -80,6 +80,7 @@ async function ensurePresidentTable() {
       regions_count INTEGER,
       dev_score NUMERIC,
       source TEXT NOT NULL DEFAULT 'live_api',
+      edited_by TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (country_id, user_id, started_at)
     )
@@ -93,6 +94,7 @@ async function ensurePresidentTable() {
   await db.execute(sql`ALTER TABLE president_terms ADD COLUMN IF NOT EXISTS regions_count INTEGER`);
   await db.execute(sql`ALTER TABLE president_terms ADD COLUMN IF NOT EXISTS dev_score NUMERIC`);
   await db.execute(sql`ALTER TABLE president_terms ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'live_api'`);
+  await db.execute(sql`ALTER TABLE president_terms ADD COLUMN IF NOT EXISTS edited_by TEXT`);
   await db.execute(sql`ALTER TABLE president_terms ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
 }
 
@@ -332,7 +334,7 @@ export async function GET(req: NextRequest) {
         db.execute(sql`
           SELECT id, user_id, username, started_at, ended_at, snapshot,
                  election_id, era_badge, era_label, is_golden_era,
-                 highlights, regions_count, dev_score, source, updated_at
+                 highlights, regions_count, dev_score, source, edited_by, updated_at
           FROM president_terms
           WHERE country_id = ${IRAQ_ID}
           ORDER BY started_at DESC
@@ -401,6 +403,8 @@ export async function GET(req: NextRequest) {
       snapshotDataCount: termSnaps.length,
       ministersSnapshot: ov?.snapshot?.ministers || (isCurrent ? current?.ministers || [] : []),
       vicePresidentSnapshot: ov?.snapshot?.vicePresident || (isCurrent ? current?.vicePresident || null : null),
+      editedBy: ov?.edited_by || ov?.snapshot?.editedBy || null,
+      overrideSource: ov ? String(ov.source || "election_override") : null,
       hasManualMeta: Boolean(ov),
     };
   });
@@ -433,6 +437,8 @@ export async function GET(req: NextRequest) {
     ministersSnapshot: r.snapshot?.ministers || [],
     vicePresidentSnapshot: r.snapshot?.vicePresident || null,
     source: "manual_verified",
+    overrideSource: "manual_verified",
+    editedBy: r.edited_by || r.snapshot?.editedBy || null,
     hasManualMeta: true,
   }));
 
@@ -460,7 +466,12 @@ export async function GET(req: NextRequest) {
   const mostElected = [...uniquePresidents.values()].sort((a, b) => b.count - a.count || b.totalVotes - a.totalVotes)[0] || null;
   const peakTurnoutTerm = [...electedTerms].sort((a, b) => Number(b.totalVotes || 0) - Number(a.totalVotes || 0))[0] || null;
   const designatedGolden = combined.find((t) => t.isGoldenEra) || null;
-  const oldestElection = combined[combined.length - 1]?.startedAt || null;
+  // Guard against typo dates (e.g. year 1111) on manual entries corrupting foundingElectionAt
+  const validApiDates = mergedElections
+    .map((t: AnyObj) => t.startedAt)
+    .filter((d): d is string => Boolean(d) && new Date(d).getUTCFullYear() >= 2020)
+    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+  const oldestElection = validApiDates[0] || null;
 
   return Response.json({
     terms: combined,
@@ -486,12 +497,15 @@ export async function GET(req: NextRequest) {
         ? {
             electionId: designatedGolden.electionId,
             dbId: designatedGolden.dbId,
+            source: designatedGolden.source,
             username: designatedGolden.username,
             startedAt: designatedGolden.startedAt,
+            endedAt: designatedGolden.endedAt,
             eraLabel: designatedGolden.eraLabel || "العهد الذهبي",
             highlights: designatedGolden.highlights || null,
             regionsCount: designatedGolden.regionsCount,
             devScore: designatedGolden.devScore,
+            editedBy: designatedGolden.editedBy || null,
           }
         : null,
       topPresidents: [...uniquePresidents.values()].sort((a, b) => b.count - a.count || b.totalVotes - a.totalVotes).slice(0, 8),
@@ -520,6 +534,8 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => null);
+  const dbIdRaw = body?.dbId != null && body.dbId !== "" ? Number(body.dbId) : null;
+  const dbId = dbIdRaw && Number.isInteger(dbIdRaw) && dbIdRaw > 0 ? dbIdRaw : null;
   const electionId = typeof body?.electionId === "string" && body.electionId.trim() ? body.electionId.trim().slice(0, 64) : null;
   const username = typeof body?.username === "string" ? body.username.trim().slice(0, 64) : "";
   const userId = typeof body?.userId === "string" && body.userId.trim() ? body.userId.trim().slice(0, 64) : `manual:${username.toLowerCase() || Date.now()}`;
@@ -528,6 +544,7 @@ export async function POST(req: NextRequest) {
   const eraLabel = typeof body?.eraLabel === "string" ? body.eraLabel.trim().slice(0, 80) : null;
   const isGoldenEra = Boolean(body?.isGoldenEra);
   const highlights = typeof body?.highlights === "string" ? body.highlights.trim().slice(0, 1200) : null;
+  const customEditedBy = typeof body?.editedBy === "string" ? body.editedBy.trim().slice(0, 64) : "";
   const regionsCount = body?.regionsCount !== "" && body?.regionsCount != null && Number.isFinite(Number(body.regionsCount))
     ? Math.max(0, Math.min(999, Math.round(Number(body.regionsCount))))
     : null;
@@ -537,19 +554,19 @@ export async function POST(req: NextRequest) {
   const startedAtRaw = typeof body?.startedAt === "string" && body.startedAt.trim() ? new Date(body.startedAt) : null;
   const endedAtRaw = typeof body?.endedAt === "string" && body.endedAt.trim() ? new Date(body.endedAt) : null;
 
-  if (!username && !electionId) {
+  if (!username && !electionId && !dbId) {
     return Response.json({ error: "أدخل اسم الرئيس أو معرّف الانتخابات." }, { status: 400 });
   }
-  if (startedAtRaw && Number.isNaN(startedAtRaw.getTime())) {
-    return Response.json({ error: "تاريخ البداية غير صالح." }, { status: 400 });
+  if (startedAtRaw && (Number.isNaN(startedAtRaw.getTime()) || startedAtRaw.getUTCFullYear() < 2020)) {
+    return Response.json({ error: "تاريخ البداية غير صالح (يجب أن يكون سنة 2020 أو أحدث)." }, { status: 400 });
   }
-  if (endedAtRaw && Number.isNaN(endedAtRaw.getTime())) {
-    return Response.json({ error: "تاريخ النهاية غير صالح." }, { status: 400 });
+  if (endedAtRaw && (Number.isNaN(endedAtRaw.getTime()) || endedAtRaw.getUTCFullYear() < 2020)) {
+    return Response.json({ error: "تاريخ النهاية غير صالح (يجب أن يكون سنة 2020 أو أحدث)." }, { status: 400 });
   }
 
   try {
     await ensurePresidentTable();
-    const editor = getLeaderName(req) || "leader";
+    const editor = customEditedBy || getLeaderName(req) || "leader";
 
     // Only one Golden Era flag at a time if user sets it (keeps badge meaningful)
     if (isGoldenEra) {
@@ -559,6 +576,9 @@ export async function POST(req: NextRequest) {
       `);
     }
 
+    const effectiveBadge = isGoldenEra ? (eraBadge || "golden") : eraBadge;
+    const effectiveLabel = eraLabel || (isGoldenEra ? "العهد الذهبي" : null);
+
     if (electionId) {
       const existing = await db.execute(sql`
         SELECT id FROM president_terms
@@ -566,8 +586,6 @@ export async function POST(req: NextRequest) {
         LIMIT 1
       `);
       const existingId = (existing.rows?.[0] as AnyObj | undefined)?.id;
-      const effectiveBadge = isGoldenEra ? (eraBadge || "golden") : eraBadge;
-      const effectiveLabel = eraLabel || (isGoldenEra ? "العهد الذهبي" : null);
 
       if (existingId) {
         await db.execute(sql`
@@ -579,6 +597,8 @@ export async function POST(req: NextRequest) {
               regions_count = ${regionsCount},
               dev_score = ${devScore},
               username = COALESCE(${username || null}, username),
+              edited_by = ${editor},
+              snapshot = COALESCE(snapshot, '{}'::jsonb) || ${JSON.stringify({ editedBy: editor })}::jsonb,
               updated_at = NOW()
           WHERE id = ${existingId}
         `);
@@ -589,16 +609,37 @@ export async function POST(req: NextRequest) {
           INSERT INTO president_terms (
             country_id, user_id, username, started_at, ended_at,
             election_id, era_badge, era_label, is_golden_era,
-            highlights, regions_count, dev_score, source, snapshot
+            highlights, regions_count, dev_score, source, edited_by, snapshot
           ) VALUES (
             ${IRAQ_ID}, ${userId}, ${username || null}, ${startIso}::timestamptz, ${endIso}::timestamptz,
             ${electionId}, ${effectiveBadge}, ${effectiveLabel}, ${isGoldenEra},
-            ${highlights}, ${regionsCount}, ${devScore}, 'election_override',
+            ${highlights}, ${regionsCount}, ${devScore}, 'election_override', ${editor},
             ${JSON.stringify({ editedBy: editor })}::jsonb
           )
         `);
       }
       return Response.json({ ok: true, mode: "annotated", electionId, editedBy: editor });
+    } else if (dbId) {
+      // Edit an existing manual_verified entry (fix username, dates, tags, highlights, editedBy)
+      const startIso = startedAtRaw ? startedAtRaw.toISOString() : null;
+      const endIso = endedAtRaw ? endedAtRaw.toISOString() : null;
+      await db.execute(sql`
+        UPDATE president_terms
+        SET username = COALESCE(${username || null}, username),
+            started_at = COALESCE(${startIso}::timestamptz, started_at),
+            ended_at = ${endIso}::timestamptz,
+            era_badge = ${effectiveBadge},
+            era_label = ${effectiveLabel},
+            is_golden_era = ${isGoldenEra},
+            highlights = ${highlights},
+            regions_count = ${regionsCount},
+            dev_score = ${devScore},
+            edited_by = ${editor},
+            snapshot = COALESCE(snapshot, '{}'::jsonb) || ${JSON.stringify({ editedBy: editor })}::jsonb,
+            updated_at = NOW()
+        WHERE id = ${dbId} AND country_id = ${IRAQ_ID} AND source = 'manual_verified'
+      `);
+      return Response.json({ ok: true, mode: "updated", dbId, editedBy: editor });
     } else {
       // Pure manual verified pre-API term
       const startIso = (startedAtRaw || new Date()).toISOString();
@@ -607,12 +648,11 @@ export async function POST(req: NextRequest) {
         INSERT INTO president_terms (
           country_id, user_id, username, started_at, ended_at,
           era_badge, era_label, is_golden_era,
-          highlights, regions_count, dev_score, source, snapshot
+          highlights, regions_count, dev_score, source, edited_by, snapshot
         ) VALUES (
           ${IRAQ_ID}, ${userId}, ${username}, ${startIso}::timestamptz, ${endIso}::timestamptz,
-          ${isGoldenEra ? (eraBadge || "golden") : eraBadge},
-          ${eraLabel || (isGoldenEra ? "العهد الذهبي" : null)},
-          ${isGoldenEra}, ${highlights}, ${regionsCount}, ${devScore}, 'manual_verified',
+          ${effectiveBadge}, ${effectiveLabel},
+          ${isGoldenEra}, ${highlights}, ${regionsCount}, ${devScore}, 'manual_verified', ${editor},
           ${JSON.stringify({ editedBy: editor })}::jsonb
         )
       `);
@@ -639,11 +679,16 @@ export async function DELETE(req: NextRequest) {
   }
   try {
     await ensurePresidentTable();
-    await db.execute(sql`
+    const res = await db.execute(sql`
       DELETE FROM president_terms
       WHERE id = ${idParam} AND country_id = ${IRAQ_ID} AND source IN ('manual_verified', 'election_override')
+      RETURNING id, source
     `);
-    return Response.json({ ok: true, deletedId: idParam });
+    const deleted = res.rows?.[0] as AnyObj | undefined;
+    if (!deleted) {
+      return Response.json({ error: "السجل غير موجود أو لا يمكن حذفه." }, { status: 404 });
+    }
+    return Response.json({ ok: true, deletedId: idParam, mode: String(deleted.source || "deleted") });
   } catch {
     return Response.json({ error: "تعذّر الحذف." }, { status: 500 });
   }

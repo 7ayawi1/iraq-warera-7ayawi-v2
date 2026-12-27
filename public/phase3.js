@@ -73,11 +73,15 @@
       toolBonusPct: 10,
     },
     advisorOpen: false,
-    advisorTab: "ai", // ai | guides | brief
+    advisorTab: "ai", // ai | kb | guides | brief
+    aiFastMode: true, // Instant Knowledge Bank first (<50ms), fallback/upgrade to Gemini
     aiMessages: loadChat(),
     aiLoading: false,
     aiErr: "",
-    aiStatus: null, // { configured, model, guidesCount, pricesLoaded }
+    aiStatus: null, // { configured, model, guidesCount, kbCount, pricesLoaded }
+    kbList: [],
+    kbLoading: false,
+    kbSearch: "",
     guidesList: [],
     guidesLoading: false,
     guidesErr: "",
@@ -335,11 +339,28 @@
   async function checkAiStatus() {
     if (p3.aiStatus !== null) return;
     try {
-      const r = await fetch("/api/ai-advisor");
-      p3.aiStatus = await r.json();
+      const r = await fetch("/api/ai-advisor?kb=1");
+      const data = await r.json();
+      p3.aiStatus = data;
+      if (Array.isArray(data.knowledgeBase)) p3.kbList = data.knowledgeBase;
       if (p3.advisorOpen) renderAdvisorDrawer();
     } catch {
       p3.aiStatus = { configured: false };
+    }
+  }
+
+  async function loadKb() {
+    if (p3.kbLoading || p3.kbList.length) return;
+    p3.kbLoading = true;
+    try {
+      const r = await fetch("/api/ai-advisor?kb=1");
+      const data = await r.json().catch(() => ({}));
+      if (Array.isArray(data.knowledgeBase)) p3.kbList = data.knowledgeBase;
+      p3.aiStatus = p3.aiStatus || data;
+    } catch {}
+    finally {
+      p3.kbLoading = false;
+      if (p3.advisorOpen) renderAdvisorDrawer();
     }
   }
 
@@ -414,17 +435,41 @@
     }
   }
 
-  async function sendAiMessage(text) {
+  async function sendAiMessage(text, opts = {}) {
     const msg = String(text || "").trim();
     if (!msg || p3.aiLoading) return;
+    const skipKb = Boolean(opts.forceGemini);
     p3.aiErr = "";
-    p3.aiMessages.push({ role: "user", text: msg, at: Date.now() });
-    saveChat(p3.aiMessages);
+    if (!skipKb) {
+      p3.aiMessages.push({ role: "user", text: msg, at: Date.now() });
+      saveChat(p3.aiMessages);
+    }
     p3.aiLoading = true;
     renderAdvisorDrawer();
 
     try {
-      const history = p3.aiMessages.slice(0, -1).slice(-8).map((m) => ({ role: m.role, text: m.text }));
+      // Fast hybrid mode: try instant built-in Knowledge Bank first (<50ms, zero Gemini latency!)
+      if (!skipKb && p3.aiFastMode) {
+        const qRes = await fetch("/api/ai-advisor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "quick_answer", message: msg }),
+        });
+        const qData = await qRes.json().catch(() => ({}));
+        if (qRes.ok && qData.matched && qData.reply) {
+          p3.aiMessages.push({
+            role: "assistant",
+            text: qData.reply,
+            instant: true,
+            sourceQuery: msg,
+            at: Date.now(),
+          });
+          saveChat(p3.aiMessages);
+          return;
+        }
+      }
+
+      const history = p3.aiMessages.slice(0, -1).slice(-6).map((m) => ({ role: m.role, text: m.text }));
       const res = await fetch("/api/ai-advisor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -523,13 +568,18 @@
       el.addEventListener("click", (e) => { if (e.target === el) { p3.advisorOpen = false; renderAdvisorDrawer(); } });
     }
 
-    const brainPill = p3.aiStatus?.configured
-      ? `<div class="p3-brain-pill"><span>🧠 مرتبط بـ <strong>${p3.aiStatus.guidesCount || 0}</strong> دليل ومقال من WarEra + أسعار السوق الحية</span><button type="button" class="p3-msg-copy" id="p3-go-guides">📚 الأدلة</button></div>`
-      : "";
+    const brainPill = `
+      <div class="p3-brain-pill">
+        <span>🧠 بنك المعلومات (${p3.kbList.length || p3.aiStatus?.kbCount || 8} بطاقة فورية) · ${p3.aiStatus?.guidesCount || 0} دليل</span>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button type="button" class="p3-msg-copy ${p3.aiFastMode ? "active-fast" : ""}" id="p3-fast-toggle">${p3.aiFastMode ? "⚡ سريع: فوري أولاً" : "🤖 Gemini مباشر"}</button>
+          <button type="button" class="p3-msg-copy" id="p3-go-kb">🧠 البنك</button>
+        </div>
+      </div>`;
 
     const aiView = `
       <div class="p3-drawer-body">
-        ${p3.aiStatus && !p3.aiStatus.configured ? `<div class="p3-msg err">⚠️ <strong>مفتاح الذكاء الاصطناعي غير مضبوط بعد على الخادم.</strong><br>أضف <code>GEMINI_API_KEY</code> في متغيرات بيئة Vercel لتفعيل المحادثة الحية وترجمة المقالات. (يمكنك استخدام تبويب <strong>التقرير الفوري</strong> الآن.)</div>` : ""}
+        ${p3.aiStatus && !p3.aiStatus.configured ? `<div class="p3-msg err">⚠️ <strong>مفتاح الذكاء الاصطناعي غير مضبوط بعد على الخادم.</strong><br>يمكنك استخدام تبويب <strong>🧠 بنك المعلومات</strong> أو <strong>⚡ التقرير الفوري</strong> بدون أي مفتاح أو انتظار!</div>` : ""}
         ${brainPill}
         <div class="p3-quick-prompts">
           ${QUICK_PROMPTS.map((qp, idx) => `<button type="button" class="p3-qp" data-p3-qp="${idx}">${esc(qp.split("،")[0].slice(0, 34))}${qp.length > 34 ? "…" : ""}</button>`).join("")}
@@ -537,23 +587,63 @@
         <div class="p3-chat-list">
           ${p3.aiMessages.length
             ? p3.aiMessages.map((m, i) => `
-              <div class="p3-msg ${m.role === "user" ? "user" : "assistant"}">
+              <div class="p3-msg ${m.role === "user" ? "user" : m.instant ? "assistant instant" : "assistant"}">
                 <div class="p3-msg-head">
-                  <span>${m.role === "user" ? "أنت" : "🤖 المستشار الذكي (Gemini)"}</span>
-                  ${m.role === "assistant" ? `<button type="button" class="p3-msg-copy" data-p3-copy-msg="${i}">📋 نسخ</button>` : ""}
+                  <span>${m.role === "user" ? "أنت" : m.instant ? "⚡ بنك المعلومات الفوري (<0.1ث)" : "🤖 المستشار الذكي (Gemini)"}</span>
+                  <div style="display:flex;gap:4px">
+                    ${m.instant && m.sourceQuery ? `<button type="button" class="p3-msg-copy" style="border-color:rgba(212,165,58,0.5);color:var(--gold-bright)" data-p3-deep="${i}">✨ تحليل أعمق بـ Gemini</button>` : ""}
+                    ${m.role === "assistant" ? `<button type="button" class="p3-msg-copy" data-p3-copy-msg="${i}">📋 نسخ</button>` : ""}
+                  </div>
                 </div>
                 <div>${formatSafeText(m.text)}</div>
               </div>
             `).join("")
-            : `<div class="p2-note" style="margin:0;text-align:center">👋 أهلاً بك! اسألني عن وضع العراق أو الاقتصاد أو الجبهات — أنا أتعلّم تلقائياً من أدلة ومقالات WarEra وأسعار السوق الحية، وأقدر أترجم أي كايد إنجليزي أو أعرّق أي مقال عربي!</div>`}
-          ${p3.aiLoading ? `<div class="p3-msg assistant"><div class="p3-msg-head"><span>🤖 المستشار الذكي</span></div><div>جاري التحليل من البيانات الحية وأدلة WarEra...</div></div>` : ""}
+            : `<div class="p2-note" style="margin:0;text-align:center">👋 أهلاً بك! الوضع السريع مفعّل — الأسئلة الشائعة عن البيلدات (>50%)، الحبوب، الأكل، G/PP، الرؤساء، والجدد تُجاب فوراً من <strong>بنك المعلومات الداخلي</strong> دون انتظار، أو اضغط زر Gemini للتحليل العميق!</div>`}
+          ${p3.aiLoading ? `<div class="p3-msg assistant"><div class="p3-msg-head"><span>🤖 جاري الرد...</span></div><div>جاري المعالجة السريعة...</div></div>` : ""}
           ${p3.aiErr ? `<div class="p3-msg err">⚠️ ${esc(p3.aiErr)}</div>` : ""}
         </div>
       </div>
       <form class="p3-chat-form" id="p3-ai-form">
-        <textarea class="p3-chat-input" id="p3-ai-input" rows="1" placeholder="اسأل عن العراق، الاقتصاد، أو اطلب شرح كايد..." ${p3.aiLoading ? "disabled" : ""}></textarea>
+        <textarea class="p3-chat-input" id="p3-ai-input" rows="1" placeholder="اسأل عن العراق، البيلدات، الاقتصاد، أو اطلب كايد..." ${p3.aiLoading ? "disabled" : ""}></textarea>
         <button type="submit" class="p3-send-btn" ${p3.aiLoading ? "disabled" : ""}>إرسال</button>
       </form>
+    `;
+
+    if (p3.advisorTab === "kb" && !p3.kbList.length && !p3.kbLoading) loadKb();
+    const kbQuery = p3.kbSearch.trim().toLowerCase();
+    const filteredKb = p3.kbList.filter((c) => {
+      if (!kbQuery) return true;
+      return (
+        String(c.title || "").toLowerCase().includes(kbQuery) ||
+        String(c.summary || "").toLowerCase().includes(kbQuery) ||
+        (c.keywords || []).some((k) => String(k).toLowerCase().includes(kbQuery)) ||
+        (c.bullets || []).some((b) => String(b).toLowerCase().includes(kbQuery))
+      );
+    });
+    const kbView = `
+      <div class="p3-drawer-body">
+        <div class="p2-note" style="margin:0">⚡ إجابات فورية جاهزة داخل الموقع (<strong>0 انتظار</strong> — لا تحتاج استدعاء Gemini لكل سؤال أساسي).</div>
+        <input id="p3-kb-search" class="p3-kb-search" type="search" placeholder="ابحث في بنك المعلومات (حربي، حبوب، G/PP، رؤساء، لوت...)" value="${esc(p3.kbSearch)}" />
+        ${p3.kbLoading ? `<div class="p2-note" style="text-align:center">جاري تحميل بنك المعلومات...</div>` : ""}
+        ${filteredKb.length
+          ? filteredKb.map((c, idx) => `
+            <div class="p3-kb-card">
+              <div class="p3-guide-top">
+                <span class="p3-kb-cat">${esc(c.categoryAr)}</span>
+                <div style="display:flex;gap:5px">
+                  <button type="button" class="p3-msg-copy" data-p3-kb-copy="${idx}">📋 نسخ</button>
+                  <button type="button" class="p3-msg-copy" style="border-color:rgba(212,165,58,0.5);color:var(--gold-bright)" data-p3-kb-ask="${idx}">✨ اسأل Gemini</button>
+                </div>
+              </div>
+              <div class="p3-guide-title">${esc(c.icon)} ${esc(c.title)}</div>
+              <div class="p3-kb-sum">${formatSafeText(c.summary)}</div>
+              <ul class="p3-kb-bullets">
+                ${(c.bullets || []).map((b) => `<li>${formatSafeText(b)}</li>`).join("")}
+              </ul>
+            </div>
+          `).join("")
+          : `<div class="p2-note" style="text-align:center">لا توجد بطاقة مطابقة لبحثك — جرّب إرسال سؤالك في تبويب «💬 محادثة».</div>`}
+      </div>
     `;
 
     if (p3.advisorTab === "guides" && !p3.guidesList.length && !p3.guidesLoading && !p3.guidesErr) {
@@ -648,16 +738,23 @@
         </div>
         <div class="p3-drawer-tabs">
           <button type="button" class="p3-dtab ${p3.advisorTab === "ai" ? "active" : ""}" data-p3-dtab="ai">💬 محادثة</button>
-          <button type="button" class="p3-dtab ${p3.advisorTab === "guides" ? "active" : ""}" data-p3-dtab="guides">📚 الأدلة والترجمة</button>
+          <button type="button" class="p3-dtab ${p3.advisorTab === "kb" ? "active" : ""}" data-p3-dtab="kb">🧠 بنك المعلومات</button>
+          <button type="button" class="p3-dtab ${p3.advisorTab === "guides" ? "active" : ""}" data-p3-dtab="guides">📚 الترجمة</button>
           <button type="button" class="p3-dtab ${p3.advisorTab === "brief" ? "active" : ""}" data-p3-dtab="brief">⚡ التقرير</button>
         </div>
-        ${p3.advisorTab === "ai" ? aiView : p3.advisorTab === "guides" ? guidesView : briefView}
+        ${p3.advisorTab === "ai" ? aiView : p3.advisorTab === "kb" ? kbView : p3.advisorTab === "guides" ? guidesView : briefView}
       </div>
     `;
 
     el.querySelector("#p3-adv-close")?.addEventListener("click", () => { p3.advisorOpen = false; renderAdvisorDrawer(); });
     el.querySelector("#p3-ai-clear")?.addEventListener("click", () => { p3.aiMessages = []; p3.aiErr = ""; saveChat([]); renderAdvisorDrawer(); });
     el.querySelector("#p3-go-guides")?.addEventListener("click", () => { p3.advisorTab = "guides"; renderAdvisorDrawer(); });
+    el.querySelector("#p3-go-kb")?.addEventListener("click", () => { p3.advisorTab = "kb"; renderAdvisorDrawer(); });
+    el.querySelector("#p3-fast-toggle")?.addEventListener("click", () => {
+      p3.aiFastMode = !p3.aiFastMode;
+      toast(p3.aiFastMode ? "⚡ الوضع السريع: بنك المعلومات الفوري أولاً" : "🤖 الوضع المباشر: Gemini لكل سؤال");
+      renderAdvisorDrawer();
+    });
     el.querySelectorAll("[data-p3-dtab]").forEach((b) =>
       b.addEventListener("click", () => { p3.advisorTab = b.dataset.p3Dtab; renderAdvisorDrawer(); }),
     );
@@ -669,6 +766,36 @@
       b.addEventListener("click", () => {
         const m = p3.aiMessages[Number(b.dataset.p3CopyMsg)];
         if (m) copyText(m.text);
+      }),
+    );
+    el.querySelectorAll("[data-p3-deep]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const m = p3.aiMessages[Number(b.dataset.p3Deep)];
+        if (m?.sourceQuery) sendAiMessage(m.sourceQuery, { forceGemini: true });
+      }),
+    );
+    const kbInp = el.querySelector("#p3-kb-search");
+    if (kbInp) {
+      kbInp.addEventListener("input", (e) => {
+        p3.kbSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        renderAdvisorDrawer();
+        const next = document.getElementById("p3-kb-search");
+        if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+      });
+    }
+    el.querySelectorAll("[data-p3-kb-copy]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const c = filteredKb[Number(b.dataset.p3KbCopy)];
+        if (c) copyText(c.discordTip || `${c.icon} **${c.title}**\n${c.summary}`);
+      }),
+    );
+    el.querySelectorAll("[data-p3-kb-ask]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const c = filteredKb[Number(b.dataset.p3KbAsk)];
+        if (!c) return;
+        p3.advisorTab = "ai";
+        sendAiMessage(`أعطني شرحاً عملياً مفصلاً مع ربط بوضع العراق الحالي حول: ${c.title}`, { forceGemini: true });
       }),
     );
 

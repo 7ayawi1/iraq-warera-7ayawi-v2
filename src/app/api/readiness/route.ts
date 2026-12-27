@@ -12,14 +12,86 @@ import {
   fetchLiteUsersBatched,
   trpcGetFast,
 } from "@/lib/mu-allocator";
+import { upsertDailyMetric } from "@/lib/alerts-and-metrics";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const CACHE_KEY = "iraq:phase1:readiness:v4";
+const CACHE_KEY = "iraq:phase1:readiness:v5";
 const CACHE_TTL_MS = 4 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
+
+const COMBAT_SKILLS = [
+  "attack",
+  "precision",
+  "criticalChance",
+  "criticalDamages",
+  "armor",
+  "dodge",
+  "health",
+  "hunger",
+  "stamina",
+] as const;
+const ECO_SKILLS = ["energy", "companies", "production", "management"] as const;
+const LOOT_SKILLS = ["lootChance"] as const;
+
+/** Exact WarEra skill point cost: level L requires L*(L+1)/2 total skill points */
+const tri = (lvl: unknown) => {
+  const n = Math.max(0, Math.round(Number(lvl || 0)));
+  return (n * (n + 1)) / 2;
+};
+
+function classifyPlayerBuild(u: AnyObj) {
+  const s = u?.skills || {};
+  const combatPts = COMBAT_SKILLS.reduce((sum, k) => sum + tri(s[k]?.level), 0);
+  const ecoPts = ECO_SKILLS.reduce((sum, k) => sum + tri(s[k]?.level), 0);
+  const lootPts = LOOT_SKILLS.reduce((sum, k) => sum + tri(s[k]?.level), 0);
+  const totalPts = combatPts + ecoPts + lootPts;
+
+  if (totalPts === 0) {
+    return {
+      type: "unallocated" as const,
+      labelAr: "بدون توزيع",
+      combatPts: 0,
+      ecoPts: 0,
+      lootPts: 0,
+      totalPts: 0,
+      combatPct: 0,
+      ecoPct: 0,
+      lootPct: 0,
+    };
+  }
+
+  const combatPct = Math.round((combatPts / totalPts) * 100);
+  const ecoPct = Math.round((ecoPts / totalPts) * 100);
+  const lootPct = Math.round((lootPts / totalPts) * 100);
+
+  let type: "damage" | "eco" | "loot" | "hybrid" = "hybrid";
+  let labelAr = "هايبرد متوازن";
+  if (combatPts / totalPts > 0.5) {
+    type = "damage";
+    labelAr = "حربي";
+  } else if (ecoPts / totalPts > 0.5) {
+    type = "eco";
+    labelAr = "اقتصادي";
+  } else if (lootPts / totalPts > 0.5) {
+    type = "loot";
+    labelAr = "لوتر / حظ";
+  }
+
+  return {
+    type,
+    labelAr,
+    combatPts,
+    ecoPts,
+    lootPts,
+    totalPts,
+    combatPct,
+    ecoPct,
+    lootPct,
+  };
+}
 
 function normalizePlayer(u: AnyObj, eq?: AnyObj | null) {
   const s = u?.skills || {};
@@ -81,12 +153,15 @@ function normalizePlayer(u: AnyObj, eq?: AnyObj | null) {
   if (buffsPct > 0) status = "buffed";
   else if (debuffsPct > 0) status = "debuffed";
 
+  const build = classifyPlayerBuild(u);
+
   return {
     _id: u._id,
     username: u.username || "—",
     avatarUrl: u.avatarUrl || null,
     isActive: !!u.isActive,
     level,
+    build,
     militaryRank: Number(u?.militaryRank ?? 0),
     muId: u.mu || null,
     muName: null as string | null,
@@ -527,6 +602,108 @@ export async function GET(req: NextRequest) {
         return b.weeklyDamages - a.weeklyDamages || b.memberCount - a.memberCount;
       });
 
+    // SpyWarEra-style Build Counts (>50% spent skill points), Level Histogram, & Hall of Fame
+    const buildCounts = {
+      damage: players.filter((p) => p.build.type === "damage").length,
+      eco: players.filter((p) => p.build.type === "eco").length,
+      loot: players.filter((p) => p.build.type === "loot").length,
+      hybrid: players.filter((p) => p.build.type === "hybrid").length,
+      unallocated: players.filter((p) => p.build.type === "unallocated").length,
+    };
+    const pctOfTotal = (n: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
+
+    const levelBandsDef = [
+      { label: "1–10", min: 0, max: 10 },
+      { label: "11–20", min: 11, max: 20 },
+      { label: "21–30", min: 21, max: 30 },
+      { label: "31–40", min: 31, max: 40 },
+      { label: "41–50", min: 41, max: 50 },
+      { label: "51+", min: 51, max: 999 },
+    ];
+    const levelDistribution = levelBandsDef.map((band) => {
+      const inBand = players.filter((p) => p.level >= band.min && p.level <= band.max);
+      return {
+        label: band.label,
+        total: inBand.length,
+        damage: inBand.filter((p) => p.build.type === "damage").length,
+        eco: inBand.filter((p) => p.build.type === "eco").length,
+        loot: inBand.filter((p) => p.build.type === "loot").length,
+        hybrid: inBand.filter((p) => p.build.type === "hybrid").length,
+      };
+    });
+
+    const damageFighters = players.filter((p) => p.build.type === "damage");
+    const damageFightersLowWealth = damageFighters.filter((p) => p.lowWealth).length;
+    const damageFightersReadyNow = damageFighters.filter((p) => p.pillStatus === "buffed" && p.readyToFight).length;
+    const damageFightersNoPill = damageFighters.filter((p) => p.pillStatus !== "buffed").length;
+    const totalWeeklyDmgAll = players.reduce((s, p) => s + Number(p.weeklyDmg || 0), 0);
+    const avgWeeklyDmgPerFighter = damageFighters.length
+      ? Math.round(damageFighters.reduce((s, p) => s + Number(p.weeklyDmg || 0), 0) / damageFighters.length)
+      : 0;
+
+    const pickBrief = (p: AnyObj) => ({
+      _id: p._id,
+      username: p.username,
+      avatarUrl: p.avatarUrl,
+      level: p.level,
+      buildType: p.build?.type || "unallocated",
+      weeklyDmg: p.weeklyDmg,
+      totalDmg: p.totalDmg,
+      wealth: p.wealth,
+      muName: p.muName,
+    });
+
+    const spywarera = {
+      builds: {
+        ...buildCounts,
+        damagePct: pctOfTotal(buildCounts.damage),
+        ecoPct: pctOfTotal(buildCounts.eco),
+        lootPct: pctOfTotal(buildCounts.loot),
+        hybridPct: pctOfTotal(buildCounts.hybrid),
+        unallocatedPct: pctOfTotal(buildCounts.unallocated),
+      },
+      fighterReadiness: {
+        damageTotal: damageFighters.length,
+        readyBuffedNow: damageFightersReadyNow,
+        noPillCount: damageFightersNoPill,
+        lowWealthCount: damageFightersLowWealth,
+        lowWealthPct: damageFighters.length ? Math.round((damageFightersLowWealth / damageFighters.length) * 100) : 0,
+        totalWeeklyDmgAll,
+        avgWeeklyDmgPerFighter,
+      },
+      levelDistribution,
+      hallOfFame: {
+        topWeeklyDmg: [...players].sort((a, b) => b.weeklyDmg - a.weeklyDmg).slice(0, 5).map(pickBrief),
+        topLifetimeDmg: [...players].sort((a, b) => b.totalDmg - a.totalDmg).slice(0, 5).map(pickBrief),
+        wealthiest: [...players].sort((a, b) => b.wealth - a.wealth).slice(0, 5).map(pickBrief),
+        topMusWeekly: mus
+          .filter((m) => m.isIraqMu)
+          .sort((a, b) => b.weeklyDamages - a.weeklyDamages)
+          .slice(0, 5)
+          .map((m) => ({
+            _id: m._id,
+            name: m.name,
+            avatarUrl: m.avatarUrl,
+            weeklyDamages: m.weeklyDamages,
+            memberCount: m.memberCount,
+            buffedCount: m.buffedCount,
+            pillsPerMember: m.memberCount ? Math.round((m.buffedCount / m.memberCount) * 100) / 100 : 0,
+          })),
+        topMusPills: mus
+          .filter((m) => m.isIraqMu && m.buffedCount > 0)
+          .sort((a, b) => b.buffedCount - a.buffedCount)
+          .slice(0, 5)
+          .map((m) => ({
+            _id: m._id,
+            name: m.name,
+            avatarUrl: m.avatarUrl,
+            memberCount: m.memberCount,
+            buffedCount: m.buffedCount,
+            pillsPerMember: m.memberCount ? Math.round((m.buffedCount / m.memberCount) * 100) / 100 : 0,
+          })),
+      },
+    };
+
     const payload = {
       fetchedAt,
       source: "api2.warera.io/trpc",
@@ -558,6 +735,7 @@ export async function GET(req: NextRequest) {
         peakDebuffHour: peakHourIdx >= 0 ? { hourOffset: peakHourIdx + 1, count: peakHourCount } : null,
         eqSampledCount: eqMap.size,
       },
+      spywarera,
       muRecommendationSummary: muAlloc.summary,
       dailyGoals,
       debuffTimeline: debuffTimelinePlayers.slice(0, 30),
@@ -570,6 +748,30 @@ export async function GET(req: NextRequest) {
     };
 
     cacheSet(CACHE_KEY, payload, CACHE_TTL_MS);
+
+    // Record live pill coverage & readiness metrics for 7/30-day SpyWarEra evolution curves
+    const iraqMeta = cacheGet<AnyObj[]>("meta:countries")?.find((c) => c?._id === IRAQ_ID || c?.code === "iq");
+    const todayIso = new Date().toISOString().slice(0, 10);
+    await upsertDailyMetric(IRAQ_ID, {
+      date: todayIso,
+      pillsBuffed: buffed,
+      pillsNoPill: noPill,
+      pillsDebuffed: debuffed,
+      pillsCoveragePct: total ? Math.round((buffed / total) * 1000) / 10 : 0,
+      readyToFight,
+      totalPlayers: total,
+      treasuryMoney: Math.round(Number(iraqMeta?.money ?? 0) * 100) / 100,
+      dailyIncome: Math.round(Number(iraqMeta?.income?.total ?? 0) * 100) / 100,
+      population: Number(iraqMeta?.currentPopulation ?? allRoster.length ?? 0),
+      activePop: Number(iraqMeta?.rankings?.countryActivePopulation?.value ?? activeNow),
+      development: Math.round(Number(iraqMeta?.currentDevelopment ?? 0) * 100) / 100,
+      regionsCount: Number(cacheGet<Record<string, AnyObj>>("meta:regions") ? Object.values(cacheGet<Record<string, AnyObj>>("meta:regions") || {}).filter((r) => r?.country === IRAQ_ID).length : 0),
+      weeklyDmg: Number(iraqMeta?.rankings?.weeklyCountryDamages?.value ?? spywarera?.fighterReadiness?.totalWeeklyDmgAll ?? 0),
+      oilPerDay: 0,
+      oilStock: 0,
+      paperStock: 0,
+    }).catch(() => {});
+
     return Response.json({ ...payload, cacheStatus: "MISS" });
   } catch (e) {
     return Response.json(
