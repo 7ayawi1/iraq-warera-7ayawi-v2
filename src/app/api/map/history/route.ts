@@ -1,16 +1,15 @@
 import { NextRequest } from "next/server";
 import { sql } from "drizzle-orm";
 import { db, hasDatabase } from "@/db";
+import { resolveManagedCountry } from "@/lib/countries";
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, pickKey, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
 
-const IRAQ_ID = (process.env.IRAQ_COUNTRY_ID || "683ddd2c24b5a2e114af15c3").trim();
-
 type AnyObj = Record<string, any>;
 
-async function fetchLiveMapSummary(headers: Record<string, string>) {
-  const ck = "p4:map:live_summary";
+async function fetchLiveMapSummary(headers: Record<string, string>, countryId: string) {
+  const ck = `p4:map:live_summary:${countryId}`;
   const hit = cacheGet<AnyObj>(ck);
   if (hit) return hit;
 
@@ -38,15 +37,15 @@ async function fetchLiveMapSummary(headers: Record<string, string>) {
       n: String(r?.name || r?.code || id),
       cap: Boolean(r?.isCapital) || undefined,
     };
-    if (r?.country === IRAQ_ID) iraqRegions.push(id);
+    if (r?.country === countryId) iraqRegions.push(id);
   }
 
-  const iraq = cById.get(IRAQ_ID);
+  const targetCountry = cById.get(countryId);
   const summary = {
     takenAt: new Date().toISOString(),
     iraqCount: iraqRegions.length,
-    iraqDevelopment: Math.round(Number(iraq?.currentDevelopment || 0) * 100) / 100,
-    iraqPopulation: Number(iraq?.currentPopulation || 0),
+    iraqDevelopment: Math.round(Number(targetCountry?.currentDevelopment || 0) * 100) / 100,
+    iraqPopulation: Number(targetCountry?.currentPopulation || 0),
     iraqRegions,
     ownership,
   };
@@ -56,11 +55,12 @@ async function fetchLiveMapSummary(headers: Record<string, string>) {
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const countryId = (sp.get("countryId") || IRAQ_ID).trim();
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
+  const countryId = target.id;
   const days = Math.max(1, Math.min(Number(sp.get("days") || 30) || 30, 90));
   const headers = upstreamHeaders(pickKey(req));
 
-  const live = await fetchLiveMapSummary(headers);
+  const live = await fetchLiveMapSummary(headers, countryId);
 
   if (!hasDatabase) {
     return Response.json({

@@ -3,17 +3,16 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { cacheGet, cacheSet, pickKey, upstreamHeaders } from "@/lib/warera";
 import {
-  IRAQ_ID,
-  fetchAllIraqDonations,
-  fetchAllIraqUserIds,
+  fetchAllCountryDonations,
+  fetchAllCountryUserIds,
   fetchLiteUsersBatched,
   trpcGetFast,
 } from "@/lib/mu-allocator";
+import { IRAQ_ID, MANAGED_COUNTRIES, ManagedCountry, resolveManagedCountry } from "@/lib/countries";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const CACHE_KEY = "iraq:live:bundle:v4";
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -50,14 +49,44 @@ async function readSnapshotFallback(): Promise<AnyObj | null> {
   }
 }
 
-async function buildLiveBundle(headers: Record<string, string>, force: boolean) {
+function buildProxyStatesSummary(
+  byId: Map<string, AnyObj>,
+  countries: AnyObj[],
+  activeBattles: AnyObj[],
+  regsObj: Record<string, AnyObj>,
+) {
+  return MANAGED_COUNTRIES.map((mc) => {
+    const c = byId.get(mc.id) || countries.find((x) => String(x?.code || "").toLowerCase() === mc.code) || null;
+    const battlesCount = activeBattles.filter(
+      (b: AnyObj) => b?.attacker?.country === mc.id || b?.defender?.country === mc.id,
+    ).length;
+    const regionsCount = Object.values(regsObj || {}).filter((r: AnyObj) => r?.country === mc.id).length;
+    return {
+      ...mc,
+      money: Math.round(Number(c?.money || 0) * 100) / 100,
+      dailyIncome: Math.round(Number(c?.income?.total || 0) * 100) / 100,
+      population: Number(c?.currentPopulation || 0),
+      activePop: Number(c?.rankings?.countryActivePopulation?.value ?? 0),
+      activePopRank: c?.rankings?.countryActivePopulation?.rank ?? null,
+      development: Math.round(Number(c?.currentDevelopment || 0) * 100) / 100,
+      devRank: c?.rankings?.countryDevelopment?.rank ?? null,
+      weeklyDmg: Number(c?.rankings?.weeklyCountryDamages?.value ?? 0),
+      warsCount: Array.isArray(c?.warsWith) ? c.warsWith.length : 0,
+      activeBattlesCount: battlesCount,
+      regionsCount,
+      govType: c?.govType || "—",
+    };
+  });
+}
+
+async function buildLiveBundle(target: ManagedCountry, headers: Record<string, string>, force: boolean) {
   const [countries, alliancesResp, gov, donAllResp, partiesResp, usersRaw, battlesResp, regsObj] = await Promise.all([
     cacheGet<AnyObj[]>("meta:countries") ?? trpcGetFast("country.getAllCountries", undefined, headers),
     cacheGet<AnyObj>("meta:alliances") ?? trpcGetFast("alliance.getManyPaginated", { limit: 50 }, headers),
-    trpcGetFast("government.getByCountryId", { countryId: IRAQ_ID }, headers),
-    fetchAllIraqDonations(headers, force),
-    trpcGetFast("party.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
-    fetchAllIraqUserIds(headers, force),
+    trpcGetFast("government.getByCountryId", { countryId: target.id }, headers),
+    fetchAllCountryDonations(target.id, headers, force),
+    trpcGetFast("party.getManyPaginated", { countryId: target.id, limit: 50 }, headers),
+    fetchAllCountryUserIds(target.id, headers, force),
     trpcGetFast("battle.getBattles", { isActive: true, limit: 100 }, headers),
     cacheGet<AnyObj>("meta:regions") ?? trpcGetFast("region.getRegionsObject", undefined, headers),
   ]);
@@ -69,11 +98,12 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
 
   const byId = new Map<string, AnyObj>();
   for (const c of countries) byId.set(c._id, c);
-  const iraq = byId.get(IRAQ_ID) || countries.find((c: AnyObj) => c.code === "iq");
-  if (!iraq) return null;
+  const countryObj = byId.get(target.id) || countries.find((c: AnyObj) => c.code === target.code);
+  if (!countryObj) return null;
 
   const allAlliances: AnyObj[] = alliancesResp?.items || [];
-  const pasta = allAlliances.find((a) => a._id === iraq.allianceId) || null;
+  const iraqObj = byId.get(IRAQ_ID) || countryObj;
+  const pasta = allAlliances.find((a) => a._id === (countryObj.allianceId || iraqObj.allianceId)) || null;
   const allianceMembers: AnyObj[] = [];
   if (pasta?.memberCountries) {
     for (const m of pasta.memberCountries) {
@@ -89,11 +119,11 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
     }
   }
 
-  const allies = (iraq.allies || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
-  const defensivePacts = (iraq.defensivePacts || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
-  const warsWith = (iraq.warsWith || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
+  const allies = (countryObj.allies || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
+  const defensivePacts = (countryObj.defensivePacts || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
+  const warsWith = (countryObj.warsWith || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
 
-  // Aggregate ALL Iraq donations without any 40 cap
+  // Aggregate ALL country donations without cap
   const donorAgg = new Map<string, AnyObj>();
   for (const d of donAllResp.items) {
     const uid = d?.userId;
@@ -127,17 +157,20 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
 
   const usersMap = await fetchLiteUsersBatched([...uidSet], headers, force);
 
-  const pastaIds = new Set<string>([...allianceMembers.map((m) => m._id), iraq._id]);
-  const battles = (battlesResp?.items || [])
+  const allActiveBattles: AnyObj[] = battlesResp?.items || [];
+  const pastaIds = new Set<string>([...allianceMembers.map((m) => m._id), countryObj._id]);
+  const battles = allActiveBattles
     .filter((b: AnyObj) => pastaIds.has(b?.attacker?.country) || pastaIds.has(b?.defender?.country))
     .slice(0, 30)
     .map((b: AnyObj) => {
       const ac = byId.get(b?.attacker?.country) || {};
       const dc = byId.get(b?.defender?.country) || {};
+      const isTarget = b?.attacker?.country === countryObj._id || b?.defender?.country === countryObj._id;
       return {
         _id: b._id,
         type: b.type,
-        isIraq: b?.attacker?.country === iraq._id || b?.defender?.country === iraq._id,
+        isIraq: isTarget,
+        isTargetCountry: isTarget,
         attacker: {
           code: ac.code,
           name: ac.name,
@@ -156,7 +189,7 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
     });
 
   const regions = Object.values(regsObj || {})
-    .filter((r: any) => r?.country === iraq._id)
+    .filter((r: any) => r?.country === countryObj._id)
     .map((r: any) => ({
       _id: r._id,
       name: r.name,
@@ -176,7 +209,7 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
       avatarUrl: u.avatarUrl || null,
       level: u.level || 1,
       isActive: Boolean(u.isActive),
-      countryCode: byId.get(u.country)?.code || "iq",
+      countryCode: byId.get(u.country)?.code || target.code,
       amount: Math.round((d.amount || 0) * 100) / 100,
       updatedAt: d.updatedAt,
       createdAt: d.createdAt,
@@ -186,17 +219,23 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
   });
 
   const players = [...usersMap.values()]
-    .filter((u) => u.country === iraq._id)
+    .filter((u) => u.country === countryObj._id)
     .sort((a, b) => (b.rankings?.weeklyUserDamages?.value || 0) - (a.rankings?.weeklyUserDamages?.value || 0));
 
   const totalDonatedAll = Math.round(donors.reduce((s, d) => s + (d.amount || 0), 0) * 100) / 100;
+  const shrunk = shrinkCountry(countryObj);
+  const proxyStatesSummary = buildProxyStatesSummary(byId, countries, allActiveBattles, regsObj || {});
 
   return {
     fetchedAt: Date.now(),
     source: "api2.warera.io/trpc (live)",
     developer: "7ayawi",
     siteName: "موقع العراق — WarEra",
-    iraq: shrinkCountry(iraq),
+    managedCountry: target,
+    managedCountries: MANAGED_COUNTRIES,
+    proxyStatesSummary,
+    country: shrunk,
+    iraq: shrunk, // compatible alias so existing views adapt automatically
     alliance: {
       _id: pasta?._id || null,
       name: pasta?.name || "P.A.S.T.A.",
@@ -221,7 +260,7 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
       name: p.name,
       leader: p.leader ? usersMap.get(p.leader) || null : null,
       memberCount: p.memberCount ?? (Array.isArray(p.members) ? p.members.length : 0),
-      isRuling: p._id === iraq.rulingParty,
+      isRuling: p._id === countryObj.rulingParty,
       color: p.color,
     })),
     regions,
@@ -241,19 +280,22 @@ async function buildLiveBundle(headers: Record<string, string>, force: boolean) 
 }
 
 export async function GET(req: NextRequest) {
-  const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
+  const forceRefresh = sp.get("refresh") === "1";
+  const cacheKey = `country:live:bundle:${target.id}:v5`;
 
   if (!forceRefresh) {
-    const cached = cacheGet<AnyObj>(CACHE_KEY);
+    const cached = cacheGet<AnyObj>(cacheKey);
     if (cached) {
       return Response.json({ ...cached, cacheStatus: "HIT" }, { headers: { "Cache-Control": "public, max-age=60" } });
     }
   }
 
   try {
-    const live = await buildLiveBundle(upstreamHeaders(pickKey(req)), forceRefresh);
+    const live = await buildLiveBundle(target, upstreamHeaders(pickKey(req)), forceRefresh);
     if (live) {
-      cacheSet(CACHE_KEY, live, CACHE_TTL_MS);
+      cacheSet(cacheKey, live, CACHE_TTL_MS);
       return Response.json({ ...live, cacheStatus: forceRefresh ? "REFRESHED" : "MISS" }, { headers: { "Cache-Control": "no-store" } });
     }
   } catch {
@@ -262,10 +304,61 @@ export async function GET(req: NextRequest) {
 
   const fallback = await readSnapshotFallback();
   if (fallback) {
-    return Response.json(
-      { ...fallback, cacheStatus: "SNAPSHOT_FALLBACK" },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    if (target.id === IRAQ_ID) {
+      const byId = new Map<string, AnyObj>();
+      if (fallback.iraq?._id) byId.set(fallback.iraq._id, fallback.iraq);
+      for (const m of fallback.alliance?.members || []) if (m?._id) byId.set(m._id, m);
+      return Response.json(
+        {
+          ...fallback,
+          managedCountry: target,
+          managedCountries: MANAGED_COUNTRIES,
+          proxyStatesSummary: buildProxyStatesSummary(byId, [...byId.values()], fallback.battles || [], {}),
+          cacheStatus: "SNAPSHOT_FALLBACK",
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const member = (fallback.alliance?.members || []).find((m: AnyObj) => m._id === target.id || m.code === target.code);
+    if (member) {
+      const byId = new Map<string, AnyObj>();
+      if (fallback.iraq?._id) byId.set(fallback.iraq._id, fallback.iraq);
+      for (const m of fallback.alliance?.members || []) if (m?._id) byId.set(m._id, m);
+      return Response.json(
+        {
+          fetchedAt: fallback.fetchedAt || Date.now(),
+          source: "snapshot-fallback",
+          developer: "7ayawi",
+          siteName: "موقع العراق — WarEra",
+          managedCountry: target,
+          managedCountries: MANAGED_COUNTRIES,
+          proxyStatesSummary: buildProxyStatesSummary(byId, [...byId.values()], fallback.battles || [], {}),
+          country: member,
+          iraq: member,
+          alliance: fallback.alliance,
+          allies: [],
+          defensivePacts: [],
+          warsWith: [],
+          government: { president: null, vicePresident: null, ministers: [], congressMembers: [] },
+          donors: [],
+          players: [],
+          parties: [],
+          regions: [],
+          battles: (fallback.battles || []).filter((b: AnyObj) => b?.attacker?.code === target.code || b?.defender?.code === target.code),
+          stats: {
+            totalDonated: 0,
+            totalDonatedTop40: 0,
+            donorCount: 0,
+            donorsWithAvatars: 0,
+            playersWithAvatars: 0,
+            allianceTotalDev: fallback.stats?.allianceTotalDev || 0,
+            allianceTotalPop: fallback.stats?.allianceTotalPop || 0,
+          },
+          cacheStatus: "SNAPSHOT_FALLBACK",
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
   }
-  return Response.json({ error: "تعذر جلب بيانات العراق حالياً" }, { status: 502 });
+  return Response.json({ error: `تعذر جلب بيانات ${target.nameAr} حالياً` }, { status: 502 });
 }

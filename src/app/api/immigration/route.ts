@@ -5,6 +5,7 @@ import {
   upstreamHeaders,
   verifyLeaderToken,
 } from "@/lib/warera";
+import { resolveManagedCountry } from "@/lib/countries";
 import {
   getDiscordConfigState,
   sendDiscordWebhookPayload,
@@ -17,19 +18,21 @@ export const maxDuration = 60;
 type AnyObj = Record<string, any>;
 
 export async function GET(req: NextRequest) {
-  const force = req.nextUrl.searchParams.get("refresh") === "1";
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
+  const force = sp.get("refresh") === "1";
   const headers = upstreamHeaders(pickKey(req));
 
   try {
-    const data = await syncAndLoadImmigration(headers, force);
+    const data = await syncAndLoadImmigration(headers, force, target.id);
     return Response.json(
-      { ok: true, ...data },
+      { ...data, ok: true, countryCode: target.code, countryNameAr: target.nameAr },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (e) {
     return Response.json(
       {
-        error: "تعذّر جلب حركة المواطنين والتجنيد",
+        error: `تعذّر جلب حركة المواطنين والتجنيد لـ ${target.nameAr}`,
         details: e instanceof Error ? e.message : String(e),
       },
       { status: 502 },
@@ -46,11 +49,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  let body: AnyObj = {};
+  try {
+    body = await req.json();
+  } catch {}
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(body?.country || body?.countryId || sp.get("country") || sp.get("countryId"));
+
   const headers = upstreamHeaders(pickKey(req));
   try {
     const [cfg, imm] = await Promise.all([
-      getDiscordConfigState(),
-      syncAndLoadImmigration(headers, false),
+      getDiscordConfigState(target.id),
+      syncAndLoadImmigration(headers, false, target.id),
     ]);
 
     if (!cfg.effectiveWebhook) {
@@ -81,20 +91,20 @@ export async function POST(req: NextRequest) {
         .join("\n") || "لا توجد حالات مغادرة مرصودة.";
 
     const sendRes = await sendDiscordWebhookPayload(cfg.effectiveWebhook, {
-      username: "رصد التحركات والتجنيد — العراق",
+      username: `رصد التحركات والتجنيد — ${target.nameAr}`,
       embeds: [
         {
-          title: "✈️ نشرة التحركات والتجنيد — جمهورية العراق (WarEra)",
+          title: `✈️ نشرة التحركات والتجنيد — ${target.nameAr} (WarEra)`,
           color: 0x38bdf8,
-          description: `بواسطة القيادة (**${leader.username || leader.roleLabel || "Leader"}**)`,
+          description: `بواسطة القيادة (**${leader.username || leader.roleLabel || "Leader"}**) · ${target.shortRole}`,
           fields: [
             {
               name: "📊 الملخص السريع",
-              value: `مواطنو العراق: **${imm.summary.totalIraqCitizens}** | منضمون 24س: **+${imm.summary.joined24h}** | منضمون 7ي: **+${imm.summary.joined7d}** | مغادرون: **-${imm.summary.departedTotal}** | بدون MU: **${imm.summary.unrecruitedArrivals}**`,
+              value: `مواطنو ${target.nameAr}: **${imm.summary.totalIraqCitizens}** | منضمون 24س: **+${imm.summary.joined24h}** | منضمون 7ي: **+${imm.summary.joined7d}** | مغادرون: **-${imm.summary.departedTotal}** | بدون MU: **${imm.summary.unrecruitedArrivals}**`,
               inline: false,
             },
             {
-              name: "🟢 المنضمون الجدد والمهاجرون إلى العراق",
+              name: `🟢 المنضمون الجدد والمهاجرون إلى ${target.nameAr}`,
               value: joinedLines,
               inline: false,
             },
@@ -104,7 +114,7 @@ export async function POST(req: NextRequest) {
               inline: false,
             },
           ],
-          footer: { text: "موقع العراق (7ayawi) · أخبار التحركات والتجنيد" },
+          footer: { text: `موقع العراق (7ayawi) · ${target.shortRole}` },
           timestamp: new Date().toISOString(),
         },
       ],
@@ -119,7 +129,7 @@ export async function POST(req: NextRequest) {
 
     return Response.json({
       ok: true,
-      message: "تم إرسال تقرير التحركات والتجنيد إلى قناة ديسكورد بنجاح ✓",
+      message: `تم إرسال تقرير التحركات لـ ${target.nameAr} إلى قناة ديسكورد بنجاح ✓`,
     });
   } catch (e) {
     return Response.json(

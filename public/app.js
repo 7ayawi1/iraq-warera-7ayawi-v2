@@ -1,5 +1,28 @@
 (function () {
+  const ACTIVE_COUNTRY_KEY = "iraq_active_country_v1";
+  const MANAGED_COUNTRIES = [
+    { id: "683ddd2c24b5a2e114af15c3", code: "iq", nameAr: "العراق", roleLabel: "الدولة الأم", isProxy: false },
+    { id: "6813b6d546e731854c7ac8cb", code: "sa", nameAr: "السعودية", roleLabel: "بروكسي العراق", isProxy: true },
+    { id: "683ddd2c24b5a2e114af15fd", code: "om", nameAr: "عُمان", roleLabel: "بروكسي العراق", isProxy: true },
+    { id: "683ddd2c24b5a2e114af15b5", code: "ae", nameAr: "الإمارات", roleLabel: "بروكسي العراق", isProxy: true },
+    { id: "683ddd2c24b5a2e114af15cf", code: "lb", nameAr: "لبنان", roleLabel: "بروكسي العراق", isProxy: true },
+  ];
+
+  function resolveInitialCountry() {
+    try {
+      const sp = new URLSearchParams(window.location.search).get("country");
+      if (sp) {
+        const hit = MANAGED_COUNTRIES.find((c) => c.code === sp.trim().toLowerCase() || c.id === sp.trim());
+        if (hit) return hit.code;
+      }
+      const saved = localStorage.getItem(ACTIVE_COUNTRY_KEY);
+      if (saved && MANAGED_COUNTRIES.some((c) => c.code === saved)) return saved;
+    } catch {}
+    return "iq";
+  }
+
   const state = {
+    activeCountry: resolveInitialCountry(),
     data: null,
     tab: "overview",
     allianceSub: "pasta",
@@ -13,6 +36,10 @@
     featuredLoading: false,
     featuredErr: "",
   };
+
+  function getActiveCountry() {
+    return MANAGED_COUNTRIES.find((c) => c.code === state.activeCountry) || MANAGED_COUNTRIES[0];
+  }
 
   const COUNTRY_AR = {
     iq: "العراق", it: "إيطاليا", in: "الهند", tn: "تونس", lb: "لبنان",
@@ -101,6 +128,7 @@
 
   function updateHeaderProfile() {
     const p = state.userProfile;
+    const mc = getActiveCountry();
     const img = document.getElementById("header-avatar");
     const label = document.getElementById("header-profile-name");
     if (p && p.username) {
@@ -110,9 +138,63 @@
       img.alt = p.username;
       label.textContent = p.username;
     } else {
-      img.src = flagUrl("iq");
+      img.src = flagUrl(mc.code);
+      img.alt = mc.nameAr;
       label.textContent = "سجّل اسمك";
     }
+  }
+
+  function renderCountrySwitcher() {
+    const bar = document.getElementById("country-switcher-bar");
+    if (!bar) return;
+    const active = state.activeCountry;
+    bar.innerHTML = MANAGED_COUNTRIES.map((c) => `
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${c.code === active ? "true" : "false"}"
+        class="country-pill ${c.code === active ? "active" : ""}"
+        data-switch-country="${c.code}"
+        title="${esc(c.nameAr)} (${esc(c.roleLabel)})"
+      >
+        <img src="${flagUrl(c.code)}" class="flag-xs" alt="${esc(c.nameAr)}" />
+        <span>${esc(c.nameAr)}</span>
+        ${c.isProxy ? `<span class="proxy-tag">بروكسي</span>` : `<span class="proxy-tag">الأم</span>`}
+      </button>
+    `).join("");
+
+    bar.querySelectorAll("[data-switch-country]").forEach((btn) => {
+      btn.addEventListener("click", () => switchCountry(btn.dataset.switchCountry));
+    });
+  }
+
+  function switchCountry(code) {
+    const hit = MANAGED_COUNTRIES.find((c) => c.code === String(code || "").toLowerCase() || c.id === code);
+    if (!hit || hit.code === state.activeCountry) return;
+    state.activeCountry = hit.code;
+    try { localStorage.setItem(ACTIVE_COUNTRY_KEY, hit.code); } catch {}
+    try {
+      const u = new URL(window.location.href);
+      if (hit.code === "iq") u.searchParams.delete("country");
+      else u.searchParams.set("country", hit.code);
+      window.history.replaceState(null, "", u.toString());
+    } catch {}
+
+    state.donorLimit = 100;
+    state.donorSearch = "";
+    state.playerSearch = "";
+    state.countrySearch = "";
+    renderCountrySwitcher();
+    updateHeaderProfile();
+
+    const syncEl = document.getElementById("sync-status");
+    if (syncEl) syncEl.textContent = `جاري تحميل واجهة ${hit.nameAr}...`;
+
+    window.Phase1?.setCountry?.(hit);
+    window.Phase2?.setCountry?.(hit);
+    window.Phase4?.setCountry?.(hit);
+    loadData(false);
+    showToast(`تم التبديل إلى واجهة ${hit.nameAr}${hit.isProxy ? " (دولة بروكسي للعراق)" : ""}`);
   }
 
   async function findAndSetUser(rawName) {
@@ -152,8 +234,70 @@
     return { ok: false, msg: "لم يتم العثور على هذا الاسم. جرب ahmed_adnan أو Jack88." };
   }
 
+  const STRAT_RES_AR = {
+    uranium: "اليورانيوم (Uranium)",
+    rareEarths: "المعادن النادرة",
+    lithium: "الليثيوم",
+    gold: "الذهب",
+    diamonds: "الألماس",
+    coal: "الفحم",
+  };
+
+  function formatStratBadge(iq) {
+    const resObj = iq?.strategicResources?.resources || {};
+    const parts = Object.entries(resObj)
+      .filter(([, arr]) => Array.isArray(arr) && arr.length > 0)
+      .map(([k, arr]) => `${STRAT_RES_AR[k] || k} (${arr.length})`);
+    return parts.length ? `المورد الاستراتيجي: ${parts.join(" · ")}` : "لا توجد موارد استراتيجية نشطة حالياً";
+  }
+
+  function renderProxyStatesHub(d, mc) {
+    const summary = Array.isArray(d.proxyStatesSummary) && d.proxyStatesSummary.length
+      ? d.proxyStatesSummary
+      : MANAGED_COUNTRIES.map((c) => ({ ...c }));
+    const cardsList = summary.filter((c) => c.isProxy);
+
+    return `
+      <section class="proxy-hub-section">
+        <div class="proxy-hub-head">
+          <div>
+            <h2>🏛️ واجهة الدول التابعة / البروكسي للعراق</h2>
+            <p>يمكنك الدخول مباشرة إلى واجهة أي دولة تابعة للعراق لمتابعة الجاهزية، المتبرعين، اللاعبين، الحروب، والتنبيهات.</p>
+          </div>
+          ${mc.isProxy ? `<button type="button" class="btn-secondary" data-switch-country="iq"><img src="${flagUrl("iq")}" class="flag-xs" alt="" /> العودة إلى العراق</button>` : ""}
+        </div>
+        <div class="proxy-hub-grid">
+          ${cardsList.map((pc) => {
+            const isCur = pc.code === mc.code;
+            return `
+              <article class="proxy-card ${isCur ? "active" : ""}">
+                <div class="proxy-card-top">
+                  <img src="${flagUrl(pc.code)}" class="flag-md" alt="${esc(pc.nameAr)}" loading="lazy" />
+                  <div style="min-width:0;flex:1">
+                    <div class="proxy-card-title">${esc(pc.nameAr)}</div>
+                    <div class="proxy-card-role">${esc(pc.shortRole || "دولة تابعة للعراق")}</div>
+                  </div>
+                </div>
+                <div class="proxy-card-metrics">
+                  <div class="proxy-metric"><span>السكان النشطون</span><strong class="emerald-text mono">${pc.activePop != null ? fmt(pc.activePop) : "—"}</strong></div>
+                  <div class="proxy-metric"><span>التطوير</span><strong class="gold-text mono">${pc.development != null ? fmt(pc.development) : "—"}</strong></div>
+                  <div class="proxy-metric"><span>الخزينة</span><strong class="mono">${pc.money != null ? "$" + fmtShort(pc.money) : "—"}</strong></div>
+                  <div class="proxy-metric"><span>المناطق / المعارك</span><strong class="mono">${pc.regionsCount ?? "—"} / ${pc.activeBattlesCount ?? 0}</strong></div>
+                </div>
+                <button type="button" class="proxy-enter-btn" data-switch-country="${esc(pc.code)}" ${isCur ? "disabled" : ""}>
+                  ${isCur ? `✓ أنت داخل واجهة ${esc(pc.nameAr)}` : `دخول لواجهة ${esc(pc.nameAr)} ←`}
+                </button>
+              </article>
+            `;
+          }).join("")}
+        </div>
+      </section>
+    `;
+  }
+
   function renderOverview() {
     const d = state.data;
+    const mc = getActiveCountry();
     const iq = d.iraq;
     const rk = iq.rankings || {};
     const topDonors = d.donors.slice(0, 5);
@@ -165,29 +309,33 @@
       <section class="hero">
         <div>
           <div class="hero-badge-row">
-            <span class="chip gold"><img src="${flagUrl("iq")}" class="flag-xs" alt="العراق" /> العراق فقط</span>
-            <span class="chip emerald">تحالف ${esc(d.alliance.name)} (${d.alliance.memberCount} دولة)</span>
+            <span class="chip ${mc.isProxy ? "emerald" : "gold"}"><img src="${flagUrl(mc.code)}" class="flag-xs" alt="${esc(mc.nameAr)}" /> ${mc.isProxy ? `دولة بروكسي · ${esc(mc.nameAr)}` : "العراق (الدولة الأم)"}</span>
+            ${d.alliance?.name ? `<span class="chip emerald">تحالف ${esc(d.alliance.name)} (${d.alliance.memberCount} دولة)</span>` : `<span class="chip">بدون تحالف حالياً</span>`}
             <span class="chip">المطور 7ayawi</span>
           </div>
-          <h1>موقع العراق — قيادة <span class="gold-text">WarEra</span> والتحالف</h1>
+          <h1>${mc.isProxy ? `واجهة <span class="gold-text">${esc(mc.nameAr)}</span> — دولة تابعة للعراق` : `موقع العراق — قيادة <span class="gold-text">WarEra</span> والتحالف`}</h1>
           <p>
-            منصة عربية متخصصة ومحدثة مباشرة من <span class="mono">api2.warera.io</span> لمتابعة قوة العراق، المتبرعين للخزينة بصورهم الحقيقية،
-            أداء اللاعبين والنخبة، الحكومة والأحزاب، تحالف <strong class="gold-text">${esc(d.alliance.name)}</strong> والدول الحليفة فقط.
+            ${mc.isProxy
+              ? `متابعة حية ومباشرة من <span class="mono">api2.warera.io</span> لشؤون <strong class="gold-text">${esc(mc.nameAr)}</strong> (دولة تابعة للعراق): الخزينة والمتبرعون، الجاهزية، اللاعبون والوحدات، المعارك، والتحركات.`
+              : `منصة عربية متخصصة ومحدثة مباشرة من <span class="mono">api2.warera.io</span> لمتابعة قوة العراق والدول التابعة له، المتبرعين للخزينة بصورهم الحقيقية، أداء اللاعبين والنخبة، الحكومة والأحزاب، وتحالف <strong class="gold-text">${esc(d.alliance.name)}</strong>.`
+            }
           </p>
           <div class="hero-actions">
-            <button type="button" class="btn-primary" data-go="donors">عرض المتبرعين وصورهم</button>
-            <button type="button" class="btn-secondary" data-go="alliance">التحالف والدول الحليفة</button>
-            ${iq.discordUrl ? `<a class="btn-secondary" href="${esc(iq.discordUrl)}" target="_blank" rel="noopener">ديسكورد العراق</a>` : ""}
+            <button type="button" class="btn-primary" data-go="donors">متبرعو ${esc(mc.nameAr)}</button>
+            <button type="button" class="btn-secondary" data-go="readiness">الجاهزية والوحدات</button>
+            <button type="button" class="btn-secondary" data-go="alliance">التحالف والحلفاء</button>
+            ${mc.isProxy ? `<button type="button" class="btn-secondary" data-switch-country="iq"><img src="${flagUrl("iq")}" class="flag-xs" alt="" /> العودة للعراق</button>` : ""}
+            ${iq.discordUrl ? `<a class="btn-secondary" href="${esc(iq.discordUrl)}" target="_blank" rel="noopener">ديسكورد ${esc(mc.nameAr)}</a>` : ""}
           </div>
         </div>
         <div class="hero-emblem-panel">
-          <img src="/iraq-emblem.jpg" alt="شعار العراق" class="hero-emblem-img" />
+          <img src="${mc.isProxy ? flagUrl(mc.code) : "/iraq-emblem.jpg"}" alt="شعار ${esc(mc.nameAr)}" class="hero-emblem-img" />
           <div class="hero-emblem-stats">
             <div class="mini-stat"><strong>#${rk.countryActivePopulation?.rank || "—"}</strong><span>السكان النشطون</span></div>
             <div class="mini-stat"><strong>#${rk.countryDevelopment?.rank || "—"}</strong><span>التطوير العالمي</span></div>
             <div class="mini-stat"><strong>#${rk.countryWealth?.rank || "—"}</strong><span>الثروة العالمية</span></div>
           </div>
-          <span class="chip gold">المورد الاستراتيجي: اليورانيوم (Uranium)</span>
+          <span class="chip gold">${esc(formatStratBadge(iq))}</span>
         </div>
       </section>
 
@@ -195,7 +343,7 @@
         <div class="kpi-card">
           <div class="kpi-label">إجمالي السكان النشطين</div>
           <div class="kpi-value emerald-text">${fmt(rk.countryActivePopulation?.value || iq.currentPopulation)}</div>
-          <div class="kpi-sub">المرتبة #${rk.countryActivePopulation?.rank || "—"} عالمياً (${TIER_AR[rk.countryActivePopulation?.tier] || "ماسي"})</div>
+          <div class="kpi-sub">المرتبة #${rk.countryActivePopulation?.rank || "—"} عالمياً (${TIER_AR[rk.countryActivePopulation?.tier] || "—"})</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">مستوى التطوير</div>
@@ -214,24 +362,26 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">الدخل اليومي والخزينة</div>
-          <div class="kpi-value emerald-text">${fmt(iq.income?.total)}</div>
+          <div class="kpi-value emerald-text">${fmt(iq.income?.total)} <span class="muted" style="font-size:0.75rem">/ خزينة $${fmtShort(iq.money)}</span></div>
           <div class="kpi-sub">الضرائب: دخل ${iq.taxes?.income ?? 0}% · سوق ${iq.taxes?.market ?? 0}%</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">قوة تحالف ${esc(d.alliance.name)}</div>
-          <div class="kpi-value">${fmtShort(d.stats.allianceTotalDev)}</div>
-          <div class="kpi-sub">${d.alliance.memberCount} دولة · ${d.allies.length} حليف</div>
+          <div class="kpi-label">${d.alliance?.name ? `قوة تحالف ${esc(d.alliance.name)}` : "الدبلوماسية والمناطق"}</div>
+          <div class="kpi-value">${d.alliance?.name ? fmtShort(d.stats.allianceTotalDev) : fmt(d.regions?.length || 0) + " منطقة"}</div>
+          <div class="kpi-sub">${d.alliance?.memberCount ? `${d.alliance.memberCount} دولة · ` : ""}${d.allies.length} حليف · ${d.warsWith?.length || 0} حرب</div>
         </div>
       </section>
+
+      ${renderProxyStatesHub(d, mc)}
 
       <section class="grid-2">
         <div class="panel">
           <div class="panel-head">
-            <h3>أبرز المتبرعين للخزينة</h3>
+            <h3>أبرز المتبرعين لخزينة ${esc(mc.nameAr)}</h3>
             <button type="button" class="quick-chip" data-go="donors">عرض الكل (${d.donors.length})</button>
           </div>
           <div class="person-list">
-            ${topDonors.map((dn, i) => `
+            ${topDonors.length ? topDonors.map((dn, i) => `
               <div class="person-row">
                 <div class="person-main">
                   <span class="mono gold-text" style="width:22px;font-weight:800">#${i + 1}</span>
@@ -246,13 +396,13 @@
                   <span>عملة</span>
                 </div>
               </div>
-            `).join("")}
+            `).join("") : `<div class="muted" style="padding:14px">لا توجد تبرعات مسجلة حالياً لـ ${esc(mc.nameAr)}.</div>`}
           </div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <h3>نخبة المقاتلين والقيادة</h3>
+            <h3>نخبة المقاتلين والقيادة — ${esc(mc.nameAr)}</h3>
             <button type="button" class="quick-chip" data-go="players">كل اللاعبين (${d.players.length})</button>
           </div>
           <div class="person-list">
@@ -318,10 +468,11 @@
 
     const podium = all.slice(0, 3);
 
+    const mc = getActiveCountry();
     return `
       <div class="section-head">
         <div>
-          <h2>لوحة شرف المتبرعين للخزينة العراقية</h2>
+          <h2>لوحة شرف المتبرعين لخزينة ${esc(mc.nameAr)}</h2>
           <p>${fmt(state.data.stats.donorsWithAvatars)} متبرع من أصل ${fmt(all.length)} بصورهم الحقيقية من WarEra · الإجمالي ${fmt(total)} عملة</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -407,10 +558,11 @@
     else if (state.playerSort === "wealth") list.sort((a, b) => (b.rankings?.userWealth?.value || 0) - (a.rankings?.userWealth?.value || 0));
     else if (state.playerSort === "level") list.sort((a, b) => (b.level || 0) - (a.level || 0));
 
+    const mc = getActiveCountry();
     return `
       <div class="section-head">
         <div>
-          <h2>لاعبو العراق والنخبة</h2>
+          <h2>لاعبو ${esc(mc.nameAr)} والنخبة</h2>
           <p>${state.data.stats.playersWithAvatars} لاعباً بصورهم الحقيقية · تم دمج قادة الحكومة والأحزاب والمتبرعين والوافدين الجدد</p>
         </div>
       </div>
@@ -563,6 +715,7 @@
 
   function renderGov() {
     const g = state.data.government;
+    const mc = getActiveCountry();
     const leaders = [
       g.president ? { label: "رئيس الجمهورية", profile: g.president, accent: "gold" } : null,
       g.vicePresident ? { label: "نائب الرئيس", profile: g.vicePresident, accent: "emerald" } : null,
@@ -571,7 +724,7 @@
     return `
       <div class="section-head">
         <div>
-          <h2>القيادة والحكومة العراقية</h2>
+          <h2>القيادة والحكومة — ${esc(mc.nameAr)}</h2>
           <p>الرئيس، الوزراء، أعضاء الكونغرس (${g.congressMembers.length})، والأحزاب السياسية (${state.data.parties.length})</p>
         </div>
       </div>
@@ -629,7 +782,7 @@
         `).join("")}
       </div>
 
-      <h3 style="margin-bottom:12px">الأحزاب السياسية العراقية (${state.data.parties.length})</h3>
+      <h3 style="margin-bottom:12px">الأحزاب السياسية — ${esc(mc.nameAr)} (${state.data.parties.length})</h3>
       <div class="grid-auto">
         ${state.data.parties.map((p) => `
           <article class="card-item" style="${p.isRuling ? "border-color:var(--gold)" : ""}">
@@ -649,6 +802,7 @@
 
   function renderAlliance() {
     const d = state.data;
+    const mc = getActiveCountry();
     const sub = state.allianceSub;
     const q = state.countrySearch.trim().toLowerCase();
     const sets = {
@@ -663,8 +817,8 @@
     return `
       <div class="section-head">
         <div>
-          <h2>التحالف (<span class="gold-text">${esc(d.alliance.name)}</span>) والدول الحليفة</h2>
-          <p>عرض حصري للعراق وأعضاء التحالف (${d.alliance.memberCount}) والحلفاء (${d.allies.length}) واتفاقيات الدفاع المشترك (${d.defensivePacts.length})</p>
+          <h2>التحالف (<span class="gold-text">${esc(d.alliance.name)}</span>) والدول الحليفة — ${esc(mc.nameAr)}</h2>
+          <p>عرض ${esc(mc.nameAr)} وأعضاء التحالف (${d.alliance.memberCount}) والحلفاء (${d.allies.length}) واتفاقيات الدفاع المشترك (${d.defensivePacts.length})</p>
         </div>
       </div>
 
@@ -681,16 +835,16 @@
 
       <div class="grid-auto">
         ${list.map((c) => {
-          const isIq = c.code === "iq";
+          const isCur = c.code === mc.code;
           return `
-            <article class="card-item" style="${isIq ? "border-color:var(--gold)" : sub === "wars" ? "border-color:rgba(217,72,72,0.35)" : ""}">
+            <article class="card-item" style="${isCur ? "border-color:var(--gold)" : sub === "wars" ? "border-color:rgba(217,72,72,0.35)" : ""}">
               <div class="card-top">
                 <img src="${flagUrl(c.code)}" alt="${esc(c.name)}" class="flag-md" loading="lazy" />
                 <div style="min-width:0;flex:1">
                   <div class="card-title">${esc(cname(c))}</div>
                   <div class="card-subtitle">${esc(c.name)} · <span class="mono">${esc(String(c.code || "").toUpperCase())}</span></div>
                 </div>
-                <span class="chip ${sub === "wars" ? "crimson" : isIq ? "gold" : "emerald"}" style="font-size:0.66rem">${isIq ? "العراق" : active.badge}</span>
+                <span class="chip ${sub === "wars" ? "crimson" : isCur ? "gold" : "emerald"}" style="font-size:0.66rem">${isCur ? esc(mc.nameAr) : active.badge}</span>
               </div>
               <div class="stat-pair">
                 <div class="stat-box"><span>التطوير</span><strong class="gold-text">${fmt(c.currentDevelopment)}</strong></div>
@@ -707,34 +861,35 @@
 
   function renderRegions() {
     const d = state.data;
+    const mc = getActiveCountry();
     return `
       <div class="section-head">
         <div>
-          <h2>المناطق العراقية (${d.regions.length}) والمعارك النشطة (${d.battles.length})</h2>
-          <p>الأراضي الخاضعة لسيطرة العراق حالياً + جبهات القتال الخاصة بالعراق وتحالف ${esc(d.alliance.name)}</p>
+          <h2>مناطق ${esc(mc.nameAr)} (${d.regions.length}) والمعارك النشطة (${d.battles.length})</h2>
+          <p>الأراضي الخاضعة لسيطرة ${esc(mc.nameAr)} حالياً + جبهات القتال الخاصة بها وتحالف ${esc(d.alliance.name)}</p>
         </div>
       </div>
 
-      <h3 style="margin-bottom:12px">مناطق سيطرة العراق</h3>
+      <h3 style="margin-bottom:12px">مناطق سيطرة ${esc(mc.nameAr)}</h3>
       <div class="grid-3" style="margin-bottom:26px">
-        ${d.regions.map((r) => `
+        ${d.regions.length ? d.regions.map((r) => `
           <article class="card-item" style="${r.isCapital ? "border-color:var(--gold)" : ""}">
             <div class="card-top" style="justify-content:space-between">
               <div>
                 <div class="card-title">${esc(REGION_AR[r.name] || r.name)}</div>
                 <div class="card-subtitle mono">${esc(r.code)}</div>
               </div>
-              ${r.isCapital ? `<span class="chip gold">العاصمة</span>` : `<span class="chip emerald">خاضعة للعراق</span>`}
+              ${r.isCapital ? `<span class="chip gold">العاصمة</span>` : `<span class="chip emerald">خاضعة لـ ${esc(mc.nameAr)}</span>`}
             </div>
             <div class="stat-pair">
               <div class="stat-box"><span>التطوير</span><strong class="gold-text">${fmt(r.development)}</strong></div>
               <div class="stat-box"><span>المناطق المجاورة</span><strong>${r.neighborsCount}</strong></div>
             </div>
           </article>
-        `).join("")}
+        `).join("") : `<div class="panel">لا توجد مناطق مسجلة تحت سيطرة ${esc(mc.nameAr)} حالياً.</div>`}
       </div>
 
-      <h3 style="margin-bottom:12px">المعارك النشطة (العراق والتحالف)</h3>
+      <h3 style="margin-bottom:12px">المعارك النشطة (${esc(mc.nameAr)} والتحالف)</h3>
       <div class="grid-2">
         ${d.battles.length ? d.battles.map((b) => {
           const ad = b.attacker.damages || 0;
@@ -744,7 +899,7 @@
           return `
             <div class="battle-card ${b.isIraq ? "iraq-battle" : ""}">
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <span class="chip ${b.isIraq ? "crimson" : "gold"}">${b.isIraq ? "معركة للعراق" : "معركة للتحالف"}</span>
+                <span class="chip ${b.isIraq ? "crimson" : "gold"}">${b.isIraq ? `معركة ${esc(mc.nameAr)}` : "معركة للتحالف"}</span>
                 <span class="mono" style="font-size:0.74rem;color:var(--text-muted)">${esc(b.type)}</span>
               </div>
               <div class="battle-vs">
@@ -776,6 +931,7 @@
   }
 
   function renderApi() {
+    const mc = getActiveCountry();
     return `
       <div class="section-head">
         <div>
@@ -795,14 +951,14 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h3>مختبر استعلامات العراق المباشر (Live tRPC Explorer)</h3>
-          <span class="chip emerald mono">ID: 683ddd2c24b5a2e114af15c3</span>
+          <h3>مختبر استعلامات ${esc(mc.nameAr)} المباشر (Live tRPC Explorer)</h3>
+          <span class="chip emerald mono">ID: ${esc(mc.id)}</span>
         </div>
         <div class="controls">
           <select id="api-proc" class="select-input" style="flex:1;min-width:240px">
-            <option value="government.getByCountryId">government.getByCountryId (حكومة العراق)</option>
-            <option value="donation.getManyPaginated">donation.getManyPaginated (تبرعات العراق)</option>
-            <option value="party.getManyPaginated">party.getManyPaginated (أحزاب العراق)</option>
+            <option value="government.getByCountryId">government.getByCountryId (حكومة ${esc(mc.nameAr)})</option>
+            <option value="donation.getManyPaginated">donation.getManyPaginated (تبرعات ${esc(mc.nameAr)})</option>
+            <option value="party.getManyPaginated">party.getManyPaginated (أحزاب ${esc(mc.nameAr)})</option>
             <option value="alliance.getManyPaginated">alliance.getManyPaginated (التحالفات)</option>
             <option value="battle.getBattles">battle.getBattles (المعارك النشطة)</option>
           </select>
@@ -815,10 +971,11 @@
 
   function render() {
     if (!state.data) return;
+    const mc = getActiveCountry();
     document.getElementById("count-donors").textContent = state.data.donors.length;
     document.getElementById("count-players").textContent = state.data.players.length;
     const when = new Date(state.data.fetchedAt).toLocaleString("ar-IQ", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
-    document.getElementById("sync-status").innerHTML = `آخر تحديث: <strong>${when}</strong> · الحالة: <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
+    document.getElementById("sync-status").innerHTML = `<img src="${flagUrl(mc.code)}" class="flag-xs" alt="" /> <strong>${esc(mc.nameAr)}</strong> · آخر تحديث: <strong>${when}</strong> · <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
 
     document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
 
@@ -855,6 +1012,14 @@
   }
 
   function bindDynamicEvents() {
+    document.querySelectorAll("[data-switch-country]").forEach((el) => {
+      if (el.closest("#country-switcher-bar")) return;
+      el.addEventListener("click", () => {
+        switchCountry(el.dataset.switchCountry);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
     document.querySelectorAll("[data-go]").forEach((el) => {
       el.addEventListener("click", () => {
         state.tab = el.dataset.go;
@@ -966,13 +1131,14 @@
 
     const apiBtn = document.getElementById("api-run");
     if (apiBtn) apiBtn.addEventListener("click", async () => {
+      const mc = getActiveCountry();
       const proc = document.getElementById("api-proc").value;
       const out = document.getElementById("api-output");
       out.textContent = "جاري الاتصال بـ /api/trpc/" + proc + " ...";
       const inpMap = {
-        "government.getByCountryId": { countryId: "683ddd2c24b5a2e114af15c3" },
-        "donation.getManyPaginated": { countryId: "683ddd2c24b5a2e114af15c3", limit: 5 },
-        "party.getManyPaginated": { countryId: "683ddd2c24b5a2e114af15c3", limit: 5 },
+        "government.getByCountryId": { countryId: mc.id },
+        "donation.getManyPaginated": { countryId: mc.id, limit: 5 },
+        "party.getManyPaginated": { countryId: mc.id, limit: 5 },
         "alliance.getManyPaginated": { limit: 10 },
         "battle.getBattles": { isActive: true, limit: 5 },
       };
@@ -987,22 +1153,30 @@
   }
 
   async function loadData(refresh = false) {
+    const mc = getActiveCountry();
     const rbtn = document.getElementById("refresh-btn");
     rbtn.classList.add("spinning");
     try {
-      const res = await fetch(refresh ? "/api/iraq-live?refresh=1" : "/api/iraq-live", { cache: "no-store" });
+      const qs = new URLSearchParams({ country: mc.code });
+      if (refresh) qs.set("refresh", "1");
+      const res = await fetch(`/api/iraq-live?${qs.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
       state.data = await res.json();
       render();
-      if (refresh) showToast("تم تحديث بيانات العراق والتحالف مباشرة من WarEra!");
+      if (refresh) showToast(`تم تحديث بيانات ${mc.nameAr} والتحالف مباشرة من WarEra!`);
     } catch {
-      try {
-        const fb = await fetch("/data/iraq-live.json");
-        state.data = await fb.json();
-        state.data.cacheStatus = "LOCAL_SNAPSHOT";
-        render();
-      } catch {
-        document.getElementById("app-main").innerHTML = `<div class="panel" style="text-align:center">تعذر تحميل البيانات حالياً.</div>`;
+      if (mc.code === "iq") {
+        try {
+          const fb = await fetch("/data/iraq-live.json");
+          state.data = await fb.json();
+          state.data.cacheStatus = "LOCAL_SNAPSHOT";
+          render();
+        } catch {
+          document.getElementById("app-main").innerHTML = `<div class="panel" style="text-align:center">تعذر تحميل البيانات حالياً.</div>`;
+        }
+      } else {
+        document.getElementById("app-main").innerHTML = `<div class="panel" style="text-align:center">تعذر تحميل بيانات ${esc(mc.nameAr)} حالياً. <button type="button" class="btn-secondary" data-switch-country="iq" style="margin-top:10px">العودة إلى العراق</button></div>`;
+        bindDynamicEvents();
       }
     } finally {
       rbtn.classList.remove("spinning");
@@ -1018,6 +1192,7 @@
       const sp = JSON.parse(localStorage.getItem("iraq_warera_profile") || "null");
       if (sp?.username) state.userProfile = sp;
     } catch {}
+    renderCountrySwitcher();
     updateHeaderProfile();
 
     document.querySelectorAll(".nav-tab").forEach((btn) => {
@@ -1077,6 +1252,8 @@
         avatarHtml,
         cname,
         getProfile: () => state.userProfile,
+        getCountry: getActiveCountry,
+        getTab: () => state.tab,
         rerender: render,
       });
     }
@@ -1088,6 +1265,8 @@
         cname,
         getAppData: () => state.data,
         getProfile: () => state.userProfile,
+        getCountry: getActiveCountry,
+        getTab: () => state.tab,
         switchTab: (tab) => {
           state.tab = tab;
           render();
@@ -1117,6 +1296,8 @@
       window.Phase4.configure({
         showToast,
         getAppData: () => state.data,
+        getCountry: getActiveCountry,
+        getTab: () => state.tab,
         switchTab: (tab) => {
           state.tab = tab;
           render();

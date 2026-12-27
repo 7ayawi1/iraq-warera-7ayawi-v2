@@ -110,6 +110,15 @@
     },
   };
 
+  function getCountry() {
+    return p2.helpers.getCountry?.() || { id: IRAQ_ID, code: "iq", nameAr: "العراق", isProxy: false };
+  }
+
+  function stockStorageKey() {
+    const code = getCountry().code || "iq";
+    return code === "iq" ? STOCK_KEY : `${STOCK_KEY}_${code}`;
+  }
+
   function toast(msg) {
     p2.helpers.showToast?.(msg);
   }
@@ -188,11 +197,14 @@
   /* ===================== LOADERS ===================== */
   async function fetchIntel(force = false) {
     if (p2.intelLoading) return;
+    const mc = getCountry();
     p2.intelLoading = true;
     p2.intelErr = "";
     p2.helpers.rerender();
     try {
-      const res = await fetch(`/api/phase2/intel${force ? "?refresh=1" : ""}`, { cache: "no-store" });
+      const qs = new URLSearchParams({ country: mc.code });
+      if (force) qs.set("refresh", "1");
+      const res = await fetch(`/api/phase2/intel?${qs.toString()}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
       p2.intel = data;
@@ -210,15 +222,17 @@
   }
 
   async function loadRemoteStock() {
+    const mc = getCountry();
+    const sk = stockStorageKey();
     try {
-      const res = await fetch(`/api/country-state/${IRAQ_ID}`, { cache: "no-store" });
+      const res = await fetch(`/api/country-state/${mc.id}`, { cache: "no-store" });
       if (!res.ok) return;
       const json = await res.json();
       const t = json?.treasuryStock;
       if (t && typeof t === "object" && (t.paper !== undefined || t.oil !== undefined)) {
         if ((t.updatedAt || 0) >= (p2.stock.updatedAt || 0)) {
           p2.stock = { ...p2.stock, ...t };
-          saveJson(STOCK_KEY, p2.stock);
+          saveJson(sk, p2.stock);
           p2.helpers.rerender();
           window.Phase3?.refreshAdvisor?.();
         }
@@ -227,13 +241,15 @@
   }
 
   async function saveStock(next) {
+    const mc = getCountry();
+    const sk = stockStorageKey();
     const token = window.MediaHub?.getToken?.() || "";
     const updated = { ...p2.stock, ...next, updatedAt: Date.now() };
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
 
     try {
-      const res = await fetch(`/api/country-state/${IRAQ_ID}/treasury`, {
+      const res = await fetch(`/api/country-state/${mc.id}/treasury`, {
         method: "PUT",
         headers,
         credentials: "same-origin",
@@ -247,11 +263,11 @@
       }
       if (!res.ok) throw new Error("HTTP " + res.status);
       p2.stock = updated;
-      saveJson(STOCK_KEY, updated);
+      saveJson(sk, updated);
       toast("تم حفظ المخزون الموثّق في قاعدة البيانات بنجاح ✓");
     } catch {
       p2.stock = updated;
-      saveJson(STOCK_KEY, updated);
+      saveJson(sk, updated);
       toast("تعذّر الحفظ في الخادم — تم الحفظ محلياً فقط");
     }
     p2.helpers.rerender();
@@ -260,10 +276,11 @@
 
   async function fetchDiscordConfig(force = false) {
     if (p2.discord.loading && !force) return;
+    const mc = getCountry();
     p2.discord.loading = true;
     p2.discord.err = "";
     try {
-      const res = await fetch("/api/discord/alerts", { cache: "no-store" });
+      const res = await fetch(`/api/discord/alerts?country=${encodeURIComponent(mc.code)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "تعذّر جلب إعدادات ديسكورد");
       p2.discord.data = data;
@@ -277,6 +294,7 @@
 
   async function saveDiscordSettings(payload) {
     if (p2.discord.saving) return;
+    const mc = getCountry();
     const token = window.MediaHub?.getToken?.() || "";
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -288,7 +306,7 @@
         method: "PUT",
         headers,
         credentials: "same-origin",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, country: mc.code }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || res.status === 403) {
@@ -311,6 +329,7 @@
   async function triggerDiscordAction(action, extra = {}) {
     const flag = action === "test" ? "testing" : "running";
     if (p2.discord[flag]) return;
+    const mc = getCountry();
     const token = window.MediaHub?.getToken?.() || "";
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -322,7 +341,7 @@
         method: "POST",
         headers,
         credentials: "same-origin",
-        body: JSON.stringify({ action, ...extra }),
+        body: JSON.stringify({ action, country: mc.code, ...extra }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || res.status === 403) {
@@ -349,10 +368,11 @@
 
   async function importOilCompanies() {
     if (p2.oilCalc.loadingCompanies) return;
+    const mc = getCountry();
     p2.oilCalc.loadingCompanies = true;
     p2.helpers.rerender();
     try {
-      const res = await fetch("/api/companies", { cache: "no-store" });
+      const res = await fetch(`/api/companies?country=${encodeURIComponent(mc.code)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "تعذّر مسح شركات النفط");
       const os = data.oilSummary || {};
@@ -363,7 +383,7 @@
         p2.oilCalc.oilProdPerDay = Math.round(Number(os.insideProduction || os.totalProduction || 0) * 10) / 10;
       }
       p2.oilCalc.imported = true;
-      toast(`تم استيراد ${os.count || 0} شركة نفط (إنتاج يومي داخل العراق: ${fmt(p2.oilCalc.oilProdPerDay)} برميل)`);
+      toast(`تم استيراد ${os.count || 0} شركة نفط (إنتاج يومي داخل ${mc.nameAr}: ${fmt(p2.oilCalc.oilProdPerDay)} برميل)`);
     } catch (e) {
       toast(e.message || "تعذّر استيراد شركات النفط");
     } finally {
@@ -374,9 +394,10 @@
 
   async function fetchP2Immigration() {
     if (p2.migrationImmLoading) return;
+    const mc = getCountry();
     p2.migrationImmLoading = true;
     try {
-      const res = await fetch("/api/immigration", { cache: "no-store" });
+      const res = await fetch(`/api/immigration?country=${encodeURIComponent(mc.code)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (res.ok) p2.migrationImm = data;
     } catch {}
@@ -388,6 +409,7 @@
 
   async function runVersus(mode, a, b) {
     if (!a || !b) return;
+    const mc = getCountry();
     p2.vsMode = mode;
     p2.vsInputA = a;
     p2.vsInputB = b;
@@ -395,7 +417,7 @@
     p2.vsErr = "";
     p2.helpers.rerender();
     try {
-      const qs = new URLSearchParams({ mode, a, b });
+      const qs = new URLSearchParams({ mode, a, b, country: mc.code });
       const res = await fetch(`/api/phase2/versus?${qs.toString()}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
@@ -1632,7 +1654,7 @@
             <tbody>
               ${(m.pastaPopCompare || []).map((c) => `
                 <tr>
-                  <td><img src="${flagUrl(c.code)}" class="flag-xs" /> <strong>${esc(countryArName(c.code, c.name))}</strong> ${c.isIraq ? `<span class="p2-badge iraq">العراق</span>` : ""}</td>
+                  <td><img src="${flagUrl(c.code)}" class="flag-xs" /> <strong>${esc(countryArName(c.code, c.name))}</strong> ${c.isIraq ? `<span class="p2-badge iraq">${esc(getCountry().nameAr)}</span>` : ""}</td>
                   <td class="mono">${fmt(c.population)}</td>
                   <td class="mono">${fmt(c.activePop)}</td>
                   <td class="mono">${c.activeRatio}%</td>
@@ -1921,6 +1943,7 @@
       }));
     if (players.length) groups.push({ title: "لاعبو العراق (اضغط للمواجهة VS)", items: players });
 
+    const mc = getCountry();
     const countries = (p2.intel?.countries || [])
       .filter((c) => !low || c.name.toLowerCase().includes(low) || c.code.includes(low) || countryArName(c.code, c.name).toLowerCase().includes(low))
       .slice(0, low ? 8 : 3)
@@ -1931,9 +1954,9 @@
         label: `${countryArName(c.code, c.name)} (${c.name})`,
         sub: `تطوير ${fmtShort(c.development)} · سكان نشطون ${fmt(c.activePop)}`,
         code: c.code,
-        action: () => { p2.helpers.switchTab("versus"); runVersus("country", "iq", c.code); },
+        action: () => { p2.helpers.switchTab("versus"); runVersus("country", mc.code, c.code); },
       }));
-    if (countries.length) groups.push({ title: "الدول (قارن مباشرة مع العراق)", items: countries });
+    if (countries.length) groups.push({ title: `الدول (قارن مباشرة مع ${mc.nameAr})`, items: countries });
 
     const mus = (p2.intel?.mus?.iraq || [])
       .filter((m) => !low || m.name.toLowerCase().includes(low))
@@ -1944,10 +1967,10 @@
         icon: "🎖️",
         label: m.name,
         sub: `Lv.${m.level} · ${m.memberCount} عضو`,
-        code: "iq",
+        code: mc.code,
         action: () => p2.helpers.switchTab("readiness"),
       }));
-    if (mus.length) groups.push({ title: "الوحدات العسكرية العراقية", items: mus });
+    if (mus.length) groups.push({ title: `الوحدات العسكرية (${mc.nameAr})`, items: mus });
 
     return groups;
   }
@@ -2067,7 +2090,7 @@
         closeCmd();
         p2.helpers.switchTab("versus");
         if (kind === "player") runVersus("player", val, "Jack88");
-        else runVersus("country", "iq", val);
+        else runVersus("country", getCountry().code, val);
       });
     });
   }
@@ -2101,7 +2124,7 @@
         p2.vsMode = mode;
         p2.vsData = null;
         p2.vsErr = "";
-        if (mode === "country") { p2.vsInputA = "iq"; p2.vsInputB = "ir"; }
+        if (mode === "country") { p2.vsInputA = getCountry().code; p2.vsInputB = "ir"; }
         else if (mode === "party") {
           const pts = p2.intel?.parties || p2.helpers.getAppData?.()?.parties || [];
           p2.vsInputA = pts[0]?.name || "";
@@ -2173,7 +2196,7 @@
       p2.napDetourLoading = true;
       p2.helpers.rerender();
       try {
-        const res = await fetch(`/api/phase4/pathfind?avoid=${encodeURIComponent(inp)}`);
+        const res = await fetch(`/api/phase4/pathfind?country=${encodeURIComponent(getCountry().code)}&avoid=${encodeURIComponent(inp)}`);
         const d = await res.json();
         if (res.ok && Array.isArray(d.targets)) {
           p2.napDetourTargets = d.targets;
@@ -2223,7 +2246,7 @@
     // Quick jump to Versus
     root.querySelectorAll("[data-p2-vs-country]").forEach((b) => {
       b.addEventListener("click", () => {
-        const codeA = b.dataset.p2VsB ? b.dataset.p2VsCountry : "iq";
+        const codeA = b.dataset.p2VsB ? b.dataset.p2VsCountry : getCountry().code;
         const codeB = b.dataset.p2VsB || b.dataset.p2VsCountry;
         p2.helpers.switchTab("versus");
         runVersus("country", codeA, codeB);
@@ -2360,6 +2383,29 @@
     configure(h) {
       Object.assign(p2.helpers, h);
       updateWatchBadge();
+    },
+    setCountry(c) {
+      p2.intel = null;
+      p2.intelErr = "";
+      p2.intelLoading = false;
+      p2.vsData = null;
+      p2.vsErr = "";
+      if (p2.vsMode === "country" && c?.code) p2.vsInputA = c.code;
+      p2.discord.data = null;
+      p2.discord.err = "";
+      p2.discord.loading = false;
+      p2.discord.webhookInput = "";
+      p2.migrationImm = null;
+      p2.migrationImmLoading = false;
+      p2.napDetourTargets = null;
+      p2.oilCalc.imported = false;
+      p2.oilCalc.toggled = {};
+      p2.stockLoadedRemote = false;
+      p2.stock = loadJson(stockStorageKey(), { paper: 5000, oil: 1000, paperAlert: 1000, oilAlert: 250, orgCoins: 0, updatedAt: 0 });
+      const tab = p2.helpers.getTab?.();
+      if (["versus", "strategy", "analytics"].includes(tab)) {
+        fetchIntel(false);
+      }
     },
     renderVersus,
     renderStrategy,

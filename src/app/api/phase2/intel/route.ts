@@ -1,13 +1,18 @@
 import { NextRequest } from "next/server";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { IRAQ_ID, resolveManagedCountry } from "@/lib/countries";
+import {
+  fetchAllCountryDonations,
+  fetchAllCountryUserIds,
+  fetchAllGlobalMus,
+  fetchLiteUsersBatched,
+} from "@/lib/mu-allocator";
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-const CACHE_KEY = "iraq:phase2:intel:v3";
 const CACHE_TTL_MS = 3 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -107,7 +112,7 @@ function computePearson(xs: number[], ys: number[]): number {
   return Math.max(-1, Math.min(1, Math.round((num / denom) * 1000) / 1000));
 }
 
-function summarizeCountryCompact(c: AnyObj, pastaSet: Set<string>, allySet: Set<string>, enemySet: Set<string>, pactSet: Set<string>) {
+function summarizeCountryCompact(c: AnyObj, targetId: string, pastaSet: Set<string>, allySet: Set<string>, enemySet: Set<string>, pactSet: Set<string>) {
   const stratResources: Record<string, number> = {};
   let stratTotal = 0;
   for (const [k, v] of Object.entries(c?.strategicResources?.resources || {})) {
@@ -146,7 +151,7 @@ function summarizeCountryCompact(c: AnyObj, pastaSet: Set<string>, allySet: Set<
     warsCount: Array.isArray(c.warsWith) ? c.warsWith.length : 0,
     stratResources,
     stratTotal,
-    isIraq: c._id === IRAQ_ID,
+    isIraq: c._id === targetId,
     isPasta: pastaSet.has(c._id),
     isAlly: allySet.has(c._id),
     isPact: pactSet.has(c._id),
@@ -181,6 +186,7 @@ function calcUpgradeOilPerHour(
 }
 
 function runConquestPathfinder(
+  targetId: string,
   regsObj: Record<string, AnyObj>,
   countryById: Map<string, AnyObj>,
   pastaSet: Set<string>,
@@ -188,7 +194,7 @@ function runConquestPathfinder(
   enemySet: Set<string>,
   pactSet: Set<string>,
 ) {
-  const iraqRegs = Object.values(regsObj).filter((r) => r?.country === IRAQ_ID);
+  const iraqRegs = Object.values(regsObj).filter((r) => r?.country === targetId);
   const ownedIds = new Set(iraqRegs.map((r) => r._id));
 
   // BFS multi-source from all owned Iraqi regions
@@ -217,7 +223,7 @@ function runConquestPathfinder(
 
   const buildRelation = (cid: string | undefined) => {
     if (!cid) return "neutral";
-    if (cid === IRAQ_ID) return "iraq";
+    if (cid === targetId) return "iraq";
     if (enemySet.has(cid)) return "enemy";
     if (pastaSet.has(cid)) return "pasta";
     if (allySet.has(cid)) return "ally";
@@ -344,9 +350,14 @@ function runConquestPathfinder(
 }
 
 export async function GET(req: NextRequest) {
+  const target = resolveManagedCountry(
+    req.nextUrl.searchParams.get("country") || req.nextUrl.searchParams.get("countryId"),
+  );
+  const targetId = target.id;
+  const cacheKey = `iraq:phase2:intel:${targetId}:v4`;
   const force = req.nextUrl.searchParams.get("refresh") === "1";
   if (!force) {
-    const cached = cacheGet<AnyObj>(CACHE_KEY);
+    const cached = cacheGet<AnyObj>(cacheKey);
     if (cached) return Response.json({ ...cached, cacheStatus: "HIT" });
   }
 
@@ -357,20 +368,35 @@ export async function GET(req: NextRequest) {
 
   try {
     // Load heavy semi-static data from cache where possible to keep latency fast & avoid 429
-    const [countriesRaw, regsObjRaw, gameConfigRaw, pricesRaw, alliancesRaw, activeBattlesRaw, inactiveBattlesP1, eventsP1, donationsRaw, iraqPartiesRaw, localSnap] =
-      await Promise.all([
-        (force ? null : cacheGet<AnyObj[]>("meta:countries:all")) ?? trpcGet("country.getAllCountries", undefined, headers),
-        (force ? null : cacheGet<Record<string, AnyObj>>("meta:regions:obj")) ?? trpcGet("region.getRegionsObject", undefined, headers),
-        cacheGet<AnyObj>("meta:gameConfig") ?? trpcGet("gameConfig.getGameConfig", undefined, headers),
-        (force ? null : cacheGet<AnyObj>("meta:prices")) ?? trpcGet("itemTrading.getPrices", undefined, headers),
-        (force ? null : cacheGet<AnyObj>("meta:alliances:p1")) ?? trpcGet("alliance.getManyPaginated", { limit: 50 }, headers),
-        trpcGet("battle.getBattles", { isActive: true, limit: 100 }, headers),
-        trpcGet("battle.getBattles", { isActive: false, limit: 100 }, headers),
-        trpcGet("event.getEventsPaginated", { countryId: IRAQ_ID, limit: 100 }, headers),
-        trpcGet("donation.getManyPaginated", { countryId: IRAQ_ID, limit: 100 }, headers),
-        (force ? null : cacheGet<AnyObj>("meta:iraq:parties")) ?? trpcGet("party.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
-        readLocalSnapshot(),
-      ]);
+    const [
+      countriesRaw,
+      regsObjRaw,
+      gameConfigRaw,
+      pricesRaw,
+      alliancesRaw,
+      activeBattlesRaw,
+      inactiveBattlesP1,
+      eventsP1,
+      donationsRaw,
+      iraqPartiesRaw,
+      countryRosterRaw,
+      globalMus,
+      localSnap,
+    ] = await Promise.all([
+      (force ? null : cacheGet<AnyObj[]>("meta:countries:all")) ?? trpcGet("country.getAllCountries", undefined, headers),
+      (force ? null : cacheGet<Record<string, AnyObj>>("meta:regions:obj")) ?? trpcGet("region.getRegionsObject", undefined, headers),
+      cacheGet<AnyObj>("meta:gameConfig") ?? trpcGet("gameConfig.getGameConfig", undefined, headers),
+      (force ? null : cacheGet<AnyObj>("meta:prices")) ?? trpcGet("itemTrading.getPrices", undefined, headers),
+      (force ? null : cacheGet<AnyObj>("meta:alliances:p1")) ?? trpcGet("alliance.getManyPaginated", { limit: 50 }, headers),
+      trpcGet("battle.getBattles", { isActive: true, limit: 100 }, headers),
+      trpcGet("battle.getBattles", { isActive: false, limit: 100 }, headers),
+      trpcGet("event.getEventsPaginated", { countryId: targetId, limit: 100 }, headers),
+      fetchAllCountryDonations(targetId, headers, force),
+      (force ? null : cacheGet<AnyObj>(`meta:${targetId}:parties`)) ?? trpcGet("party.getManyPaginated", { countryId: targetId, limit: 50 }, headers),
+      fetchAllCountryUserIds(targetId, headers, force),
+      fetchAllGlobalMus(headers, force),
+      targetId === IRAQ_ID ? readLocalSnapshot() : Promise.resolve(null),
+    ]);
 
     const countries: AnyObj[] = Array.isArray(countriesRaw) ? countriesRaw : [];
     if (countries.length) cacheSet("meta:countries:all", countries, 5 * 60 * 1000);
@@ -379,7 +405,7 @@ export async function GET(req: NextRequest) {
     if (gameConfigRaw) cacheSet("meta:gameConfig", gameConfigRaw, 30 * 60 * 1000);
     if (pricesRaw) cacheSet("meta:prices", pricesRaw, 5 * 60 * 1000);
     if (alliancesRaw?.items?.length) cacheSet("meta:alliances:p1", alliancesRaw, 10 * 60 * 1000);
-    if (iraqPartiesRaw?.items?.length) cacheSet("meta:iraq:parties", iraqPartiesRaw, 10 * 60 * 1000);
+    if (iraqPartiesRaw?.items?.length) cacheSet(`meta:${targetId}:parties`, iraqPartiesRaw, 10 * 60 * 1000);
 
     if (!countries.length) {
       return Response.json({ error: "تعذّر جلب بيانات الدول من WarEra حالياً." }, { status: 502 });
@@ -387,35 +413,21 @@ export async function GET(req: NextRequest) {
 
     const countryById = new Map<string, AnyObj>();
     for (const c of countries) countryById.set(c._id, c);
-    const iraq = countryById.get(IRAQ_ID) || countries.find((c) => c.code === "iq");
-    if (!iraq) return Response.json({ error: "لم يتم العثور على بيانات العراق." }, { status: 502 });
+    const iraq = countryById.get(targetId) || countries.find((c) => c.code === target.code);
+    if (!iraq) return Response.json({ error: `لم يتم العثور على بيانات ${target.nameAr}.` }, { status: 502 });
 
-    // Optional second page of Iraq events for fuller 14-day coverage
+    // Optional second page of country events for fuller 14-day coverage
     let events: AnyObj[] = Array.isArray(eventsP1?.items) ? [...eventsP1.items] : [];
     if (eventsP1?.nextCursor) {
       const lastEv = events.at(-1);
       const oldestTs = lastEv?.createdAt ? new Date(lastEv.createdAt).getTime() : Date.now();
       if (Date.now() - oldestTs < 15 * 86400000) {
-        const eventsP2 = await trpcGet("event.getEventsPaginated", { countryId: IRAQ_ID, limit: 100, cursor: eventsP1.nextCursor }, headers);
+        const eventsP2 = await trpcGet("event.getEventsPaginated", { countryId: targetId, limit: 100, cursor: eventsP1.nextCursor }, headers);
         if (Array.isArray(eventsP2?.items)) events = events.concat(eventsP2.items);
       }
     }
 
-    // Pull recent Iraqi citizen joins (cursor paginated, respects rate limit)
-    const userPages = hasKey ? 8 : 4;
-    const recentJoinRows: AnyObj[] = [];
-    let uCursor: string | undefined = undefined;
-    for (let p = 0; p < userPages; p++) {
-      const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
-      if (uCursor) inp.cursor = uCursor;
-      const resp = await trpcGet("user.getUsersByCountry", inp, headers);
-      const items = Array.isArray(resp?.items) ? resp.items : [];
-      if (!items.length) break;
-      recentJoinRows.push(...items);
-      const oldestTs = items.at(-1)?.createdAt ? new Date(items.at(-1).createdAt).getTime() : 0;
-      if (!resp?.nextCursor || (oldestTs && Date.now() - oldestTs > 15 * 86400000)) break;
-      uCursor = resp.nextCursor;
-    }
+    const recentJoinRows: AnyObj[] = Array.isArray(countryRosterRaw) ? countryRosterRaw : [];
 
     // Alliance & diplomatic sets
     const allAlliances: AnyObj[] = alliancesRaw?.items || [];
@@ -426,14 +438,13 @@ export async function GET(req: NextRequest) {
     const enemySet = new Set<string>(iraq.warsWith || []);
 
     const compactCountries = countries
-      .map((c) => summarizeCountryCompact(c, pastaSet, allySet, enemySet, pactSet))
+      .map((c) => summarizeCountryCompact(c, targetId, pastaSet, allySet, enemySet, pactSet))
       .sort((a, b) => (a.isIraq ? -1 : b.isIraq ? 1 : b.development - a.development));
 
-    // Fetch Iraq MU list (reuse meta:mu:p1 cache)
-    const muPage1 = (force ? null : cacheGet<AnyObj>("meta:mu:p1")) ?? (await trpcGet("mu.getManyPaginated", { limit: 100 }, headers));
-    if (muPage1?.items?.length) cacheSet("meta:mu:p1", muPage1, 10 * 60 * 1000);
-    const iraqMus = (muPage1?.items || [])
-      .filter((m: AnyObj) => m?.country === IRAQ_ID)
+    // Fetch target country MU list from globally cached MUs
+    const musPool: AnyObj[] = Array.isArray(globalMus) ? globalMus : [];
+    const iraqMus = musPool
+      .filter((m: AnyObj) => m?.country === targetId)
       .map((m: AnyObj) => ({
         _id: m._id,
         name: m.name || "وحدة عسكرية",
@@ -444,8 +455,8 @@ export async function GET(req: NextRequest) {
         isIraqMu: true,
       }))
       .sort((a: AnyObj, b: AnyObj) => b.monthlyDamages - a.monthlyDamages || b.memberCount - a.memberCount);
-    const otherMus = (muPage1?.items || [])
-      .filter((m: AnyObj) => m?.country !== IRAQ_ID)
+    const otherMus = musPool
+      .filter((m: AnyObj) => m?.country !== targetId)
       .slice(0, 40)
       .map((m: AnyObj) => {
         const c = m.country ? countryById.get(m.country) : null;
@@ -473,7 +484,7 @@ export async function GET(req: NextRequest) {
     const muOrderMoneyCost = Number(gameConfigRaw?.battle?.setMuOrderMoneyCost ?? 10);
     const paperPerOrder = paperPrice > 0 ? Math.max(1, Math.round(countryOrderMoneyCost / paperPrice)) : 140;
 
-    const iraqRegions = Object.values(regsObj).filter((r) => r?.country === IRAQ_ID);
+    const iraqRegions = Object.values(regsObj).filter((r) => r?.country === targetId);
     const buildings: AnyObj[] = [];
     let totalOilPerHour = 0;
     for (const r of iraqRegions) {
@@ -509,7 +520,7 @@ export async function GET(req: NextRequest) {
     const totalOilPerDay = Math.round(totalOilPerHour * 24 * 10) / 10;
     const dailyOilCostUsd = Math.round(totalOilPerDay * oilPrice * 100) / 100;
     const activeOrderBattles = (activeBattlesRaw?.items || []).filter(
-      (b: AnyObj) => (b?.attacker?.countryOrders || []).includes(IRAQ_ID) || (b?.defender?.countryOrders || []).includes(IRAQ_ID),
+      (b: AnyObj) => (b?.attacker?.countryOrders || []).includes(targetId) || (b?.defender?.countryOrders || []).includes(targetId),
     ).length;
 
     const rawItemsCfg = gameConfigRaw?.items || {};
@@ -572,7 +583,7 @@ export async function GET(req: NextRequest) {
     };
 
     // ============ 2) CONQUEST PATHFINDER ============
-    const pathfinder = runConquestPathfinder(regsObj, countryById, pastaSet, allySet, enemySet, pactSet);
+    const pathfinder = runConquestPathfinder(targetId, regsObj, countryById, pastaSet, allySet, enemySet, pactSet);
 
     // ============ 3) BATTLE HEATMAP ============
     const mapBattle = (b: AnyObj, isLive: boolean) => {
@@ -591,10 +602,10 @@ export async function GET(req: NextRequest) {
       const atkP1k = Number(b?.attacker?.moneyPer1kDamages || 0);
       const defP1k = Number(b?.defender?.moneyPer1kDamages || 0);
       const isIraq =
-        b?.attacker?.country === IRAQ_ID ||
-        b?.defender?.country === IRAQ_ID ||
-        (b?.attacker?.countryOrders || []).includes(IRAQ_ID) ||
-        (b?.defender?.countryOrders || []).includes(IRAQ_ID);
+        b?.attacker?.country === targetId ||
+        b?.defender?.country === targetId ||
+        (b?.attacker?.countryOrders || []).includes(targetId) ||
+        (b?.defender?.countryOrders || []).includes(targetId);
       const isPasta =
         pastaSet.has(b?.attacker?.country) ||
         pastaSet.has(b?.defender?.country) ||
@@ -686,7 +697,7 @@ export async function GET(req: NextRequest) {
       const dk = dayKey(ev.createdAt);
       const t = ev?.data?.type || "unknown";
       const b = dk ? bucketMap.get(dk) : null;
-      const otherIds: string[] = (ev.countries || []).filter((id: string) => id !== IRAQ_ID);
+      const otherIds: string[] = (ev.countries || []).filter((id: string) => id !== targetId);
       const otherC = otherIds[0] ? countryById.get(otherIds[0]) : null;
       if (b) {
         if (t === "battleOpened") b.battlesOpened++;
@@ -694,7 +705,7 @@ export async function GET(req: NextRequest) {
         else if (t === "countryMoneyTransfer") {
           const amt = Number(ev?.data?.money || 0);
           b.transferVolume += amt;
-          if (ev?.data?.countries?.[0] === IRAQ_ID) b.transfersOut += amt;
+          if (ev?.data?.countries?.[0] === targetId) b.transfersOut += amt;
           else b.transfersIn += amt;
         } else if (t === "defensivePactFormed") b.pactsFormed++;
         else if (t === "defensivePactBroken") b.pactsBroken++;
@@ -812,7 +823,7 @@ export async function GET(req: NextRequest) {
     };
 
     // ============ 6) WEALTH DISTRIBUTION + HALL OF FAME ============
-    // Combine snapshot players + any cached live full profiles for zero extra API waste
+    // Combine snapshot players (for Iraq) + live roster profiles (for all proxy states & cached full profiles)
     const playerPool = new Map<string, AnyObj>();
     for (const p of localSnap?.players || []) {
       if (!p?._id) continue;
@@ -834,6 +845,36 @@ export async function GET(req: NextRequest) {
         weeklyDmgRank: p.rankings?.weeklyUserDamages?.rank ?? null,
       });
     }
+
+    // For proxy countries (or any country without local snapshot), batch-load lite profiles for roster + donors
+    const donItemsList: AnyObj[] = Array.isArray(donationsRaw?.items) ? donationsRaw.items : [];
+    const rosterIds = recentJoinRows.map((u: AnyObj) => u?._id).filter(Boolean);
+    const donIds = donItemsList.map((d: AnyObj) => d?.userId).filter(Boolean);
+    if (!playerPool.size && (rosterIds.length || donIds.length)) {
+      const liteNeeded = [...new Set([...rosterIds.slice(0, 300), ...donIds.slice(0, 100)])];
+      const liteMap = await fetchLiteUsersBatched(liteNeeded, headers, force);
+      for (const [id, u] of liteMap.entries()) {
+        if (!u?._id) continue;
+        playerPool.set(id, {
+          _id: u._id,
+          username: u.username || "—",
+          avatarUrl: u.avatarUrl || null,
+          isActive: Boolean(u.isActive),
+          level: Number(u?.leveling?.level ?? u.level ?? 0),
+          muId: u.mu || null,
+          totalDmg: Number(u?.stats?.damagesCount ?? u?.rankings?.userDamages?.value ?? 0),
+          weeklyDmg: Number(u?.rankings?.weeklyUserDamages?.value ?? 0),
+          wealth: Math.round(Number(u?.rankings?.userWealth?.value ?? 0) * 100) / 100,
+          bounty: Math.round(Number(u?.rankings?.userBounty?.value ?? 0) * 100) / 100,
+          casesOpened: Number(u?.rankings?.userCasesOpened?.value ?? 0),
+          dmgRank: u?.rankings?.userDamages?.rank ?? null,
+          wealthRank: u?.rankings?.userWealth?.rank ?? null,
+          levelRank: u?.rankings?.userLevel?.rank ?? null,
+          weeklyDmgRank: u?.rankings?.weeklyUserDamages?.rank ?? null,
+        });
+      }
+    }
+
     // Upgrade with fresher cached full user objects when present
     for (const id of [...playerPool.keys()]) {
       const live = cacheGet<AnyObj>(`fulluser:${id}`);
@@ -857,7 +898,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Always enrich a throttled batch of top Iraqi players (cached 15 min) so Hall of Fame casesOpened works directly
+    // Always enrich a throttled batch of top country players (cached 15 min) so Hall of Fame casesOpened works directly
     const casesMissing = [...playerPool.values()].filter((p) => p.casesOpened > 0).length < 5;
     if (casesMissing && playerPool.size > 0) {
       const topIds = [...playerPool.values()]
@@ -867,7 +908,7 @@ export async function GET(req: NextRequest) {
       await mapLimit(topIds, hasKey ? 6 : 4, async (id) => {
         if (cacheGet(`fulluser:${id}`)) return;
         const u = await trpcGet("user.getUserById", { userId: id }, headers);
-        if (u?._id && u.country === IRAQ_ID) {
+        if (u?._id && u.country === targetId) {
           cacheSet(`fulluser:${id}`, u, 15 * 60 * 1000);
           playerPool.set(id, {
             _id: u._id,
@@ -936,16 +977,38 @@ export async function GET(req: NextRequest) {
       brackets,
     };
 
-    const donorsList = (localSnap?.donors || []).map((d: AnyObj) => ({
-      _id: d.userId || d._id,
-      username: d.username || "—",
-      avatarUrl: d.avatarUrl || null,
-      isActive: Boolean(d.isActive),
-      level: Number(d.level || 0),
-      value: Math.round(Number(d.amount || 0) * 100) / 100,
-      totalDmg: Number(d.totalDmg || 0),
-      weeklyDmg: Number(d.weeklyDmg || 0),
-    }));
+    // Merge live donation aggregation with snapshot donors when available
+    const aggLiveDon = new Map<string, number>();
+    for (const d of donItems) {
+      if (d?.userId) aggLiveDon.set(d.userId, Math.max(aggLiveDon.get(d.userId) || 0, Number(d.amount || 0)));
+    }
+    const donorsList = localSnap?.donors?.length
+      ? localSnap.donors.map((d: AnyObj) => ({
+          _id: d.userId || d._id,
+          username: d.username || "—",
+          avatarUrl: d.avatarUrl || null,
+          isActive: Boolean(d.isActive),
+          level: Number(d.level || 0),
+          value: Math.round(Number(d.amount || 0) * 100) / 100,
+          totalDmg: Number(d.totalDmg || 0),
+          weeklyDmg: Number(d.weeklyDmg || 0),
+        }))
+      : [...aggLiveDon.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 60)
+          .map(([uid, amt]) => {
+            const p = playerPool.get(uid);
+            return {
+              _id: uid,
+              username: p?.username || "متبرع",
+              avatarUrl: p?.avatarUrl || null,
+              isActive: Boolean(p?.isActive),
+              level: Number(p?.level || 0),
+              value: Math.round(amt * 100) / 100,
+              totalDmg: Number(p?.totalDmg || 0),
+              weeklyDmg: Number(p?.weeklyDmg || 0),
+            };
+          });
 
     const hallOfFame = {
       totalDmg: [...playersArr].sort((a, b) => b.totalDmg - a.totalDmg).slice(0, 12).map((p) => ({ ...p, value: p.totalDmg })),
@@ -1015,14 +1078,14 @@ export async function GET(req: NextRequest) {
       if (d?.userId) liveDonTotals.set(d.userId, (liveDonTotals.get(d.userId) || 0) + Number(d.amount || 0));
     }
     for (const [uid, sum] of liveDonTotals.entries()) {
-      const lite = cacheGet<AnyObj>(`iq:lite:${uid}`) || cacheGet<AnyObj>(`fulluser:${uid}`);
+      const lite = playerPool.get(uid) || cacheGet<AnyObj>(`iq:lite:${uid}`) || cacheGet<AnyObj>(`fulluser:${uid}`);
       addDonorTotal(uid, sum, lite ? {
         username: lite.username,
         avatarUrl: lite.avatarUrl,
         level: lite.level ?? lite.leveling?.level ?? 0,
         isActive: lite.isActive,
-        weeklyDmg: lite.rankings?.weeklyUserDamages?.value ?? 0,
-        totalDmg: lite.stats?.damagesCount ?? lite.rankings?.userDamages?.value ?? 0,
+        weeklyDmg: lite.weeklyDmg ?? lite.rankings?.weeklyUserDamages?.value ?? 0,
+        totalDmg: lite.totalDmg ?? lite.stats?.damagesCount ?? lite.rankings?.userDamages?.value ?? 0,
       } : undefined);
     }
 
@@ -1066,7 +1129,8 @@ export async function GET(req: NextRequest) {
     const payload = {
       fetchedAt,
       source: "api2.warera.io/trpc",
-      iraqId: IRAQ_ID,
+      country: target,
+      iraqId: targetId,
       pastaName: pasta?.name || "P.A.S.T.A.",
       countries: compactCountries,
       mus: {
@@ -1084,7 +1148,7 @@ export async function GET(req: NextRequest) {
       donorDamage,
     };
 
-    cacheSet(CACHE_KEY, payload, CACHE_TTL_MS);
+    cacheSet(cacheKey, payload, CACHE_TTL_MS);
     return Response.json({ ...payload, cacheStatus: "MISS" });
   } catch (e) {
     return Response.json(

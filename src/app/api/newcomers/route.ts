@@ -1,19 +1,18 @@
 import { NextRequest } from "next/server";
 import { cacheGet, cacheSet, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
 import {
-  IRAQ_ID,
   computeMuRecommendations,
-  fetchAllIraqDonations,
-  fetchAllIraqMus,
-  fetchAllIraqUserIds,
+  fetchAllCountryDonations,
+  fetchAllCountryMus,
+  fetchAllCountryUserIds,
   fetchFullUsersBatched,
   trpcGetFast,
 } from "@/lib/mu-allocator";
+import { resolveManagedCountry } from "@/lib/countries";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const CACHE_KEY = "iraq:phase1:newcomers:v3";
 const CACHE_TTL_MS = 6 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -159,9 +158,12 @@ function auditNewcomer(u: AnyObj, eq?: AnyObj | null) {
 }
 
 export async function GET(req: NextRequest) {
-  const force = req.nextUrl.searchParams.get("refresh") === "1";
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
+  const force = sp.get("refresh") === "1";
+  const cacheKey = `phase1:newcomers:${target.id}:v4`;
   if (!force) {
-    const cached = cacheGet<AnyObj>(CACHE_KEY);
+    const cached = cacheGet<AnyObj>(cacheKey);
     if (cached) return Response.json({ ...cached, cacheStatus: "HIT" });
   }
 
@@ -170,19 +172,17 @@ export async function GET(req: NextRequest) {
   const fetchedAt = Date.now();
 
   try {
-    // 1. Fetch ALL Iraqi citizens, ALL donations, and ALL Iraqi MUs in parallel (NO artificial caps!)
-    const [allRoster, donAllResp, iraqMusList] = await Promise.all([
-      fetchAllIraqUserIds(headers, force),
-      fetchAllIraqDonations(headers, force),
-      fetchAllIraqMus(headers, force),
+    const [allRoster, donAllResp, countryMusList] = await Promise.all([
+      fetchAllCountryUserIds(target.id, headers, force),
+      fetchAllCountryDonations(target.id, headers, force),
+      fetchAllCountryMus(target.id, headers, force),
     ]);
 
     const allIds = allRoster.map((x) => x?._id).filter(Boolean);
     const fullUserMap = await fetchFullUsersBatched(allIds, headers, force);
-    const allIraqUsers = [...fullUserMap.values()].filter((u) => u && u.country === IRAQ_ID);
+    const allCountryUsers = [...fullUserMap.values()].filter((u) => u && u.country === target.id);
 
-    // 2. Check gear for newcomer-range players (level 3..25, active recently, up to 160 for speed)
-    const gearCheckTargets = allIraqUsers
+    const gearCheckTargets = allCountryUsers
       .filter((u) => {
         const lvl = Number(u?.leveling?.level ?? 0);
         return lvl >= 3 && lvl <= 25;
@@ -205,14 +205,12 @@ export async function GET(req: NextRequest) {
       }
     });
 
-    // Audit ALL Iraqi citizens (no 160 cap!)
-    const newcomers = allIraqUsers
+    const newcomers = allCountryUsers
       .map((u) => auditNewcomer(u, eqMap.get(u._id)))
       .sort((a, b) => b.highCount - a.highCount || b.issues.length - a.issues.length || b.level - a.level);
 
-    // 3. Round-robin MU recommendation for ALL players without a MU (capacity 25, sorted by level desc)
     const unrecruitedAll = newcomers.filter((n) => !n.muId);
-    const muAlloc = computeMuRecommendations(iraqMusList, unrecruitedAll);
+    const muAlloc = computeMuRecommendations(countryMusList, unrecruitedAll, target.id);
     for (const n of unrecruitedAll) {
       const rec = muAlloc.assignments.get(n._id);
       if (rec) {
@@ -242,7 +240,7 @@ export async function GET(req: NextRequest) {
       if (ms >= monthCut) donorMonth.add(d.userId);
     }
 
-    const nonDonorCandidates = allIraqUsers
+    const nonDonorCandidates = allCountryUsers
       .map((u) => {
         const rec = donorAll.get(u._id);
         return {
@@ -291,6 +289,9 @@ export async function GET(req: NextRequest) {
 
     const payload = {
       fetchedAt,
+      countryId: target.id,
+      countryCode: target.code,
+      countryNameAr: target.nameAr,
       source: "api2.warera.io/trpc",
       sampleMode: "full",
       summary,
@@ -299,7 +300,7 @@ export async function GET(req: NextRequest) {
       nonDonorPool: nonDonorCandidates,
     };
 
-    cacheSet(CACHE_KEY, payload, CACHE_TTL_MS);
+    cacheSet(cacheKey, payload, CACHE_TTL_MS);
     return Response.json({ ...payload, cacheStatus: "MISS" });
   } catch (e) {
     return Response.json(

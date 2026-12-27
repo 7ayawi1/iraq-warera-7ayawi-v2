@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { sql } from "drizzle-orm";
 import { db, hasDatabase } from "@/db";
+import { resolveManagedCountry } from "@/lib/countries";
 import {
   WARERA_TRPC,
   cacheGet,
@@ -132,13 +133,13 @@ async function batchFetchUsers(ids: string[], headers: Record<string, string>) {
   return usersMap;
 }
 
-async function fetchCurrentGov(headers: Record<string, string>) {
-  const ck = "p4:pres:current_gov";
+async function fetchCurrentGov(headers: Record<string, string>, countryId: string) {
+  const ck = `p4:pres:current_gov:${countryId}`;
   const hit = cacheGet<AnyObj>(ck);
   if (hit) return hit;
 
   const gRes = await trpcPublicGet(
-    `${WARERA_TRPC}/${GOV_PROC}?input=${encodeURIComponent(JSON.stringify({ countryId: IRAQ_ID }))}`,
+    `${WARERA_TRPC}/${GOV_PROC}?input=${encodeURIComponent(JSON.stringify({ countryId }))}`,
     headers,
     15000,
   );
@@ -167,16 +168,16 @@ async function fetchCurrentGov(headers: Record<string, string>) {
   return out;
 }
 
-/** Pulls ALL historical presidential elections for Iraq from WarEra API (from founding to today) */
-async function fetchElectionHistory(headers: Record<string, string>) {
-  const ck = "p4:pres:elections:v2";
+/** Pulls ALL historical presidential elections for a managed country from WarEra API */
+async function fetchElectionHistory(headers: Record<string, string>, countryId: string) {
+  const ck = `p4:pres:elections:${countryId}:v2`;
   const hit = cacheGet<AnyObj[]>(ck);
   if (hit) return hit;
 
   const all: AnyObj[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 5; page++) {
-    const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
+    const inp: AnyObj = { countryId, limit: 100 };
     if (cursor) inp.cursor = cursor;
     const res = await trpcPublicGet(
       `${WARERA_TRPC}/election.getElections?input=${encodeURIComponent(JSON.stringify(inp))}`,
@@ -289,12 +290,16 @@ async function fetchElectionHistory(headers: Record<string, string>) {
 }
 
 export async function GET(req: NextRequest) {
+  const target = resolveManagedCountry(
+    req.nextUrl.searchParams.get("country") || req.nextUrl.searchParams.get("countryId"),
+  );
+  const targetId = target.id;
   const headers = upstreamHeaders(pickKey(req));
   const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
 
   const [current, electionTerms] = await Promise.all([
-    fetchCurrentGov(headers),
-    fetchElectionHistory(headers),
+    fetchCurrentGov(headers, targetId),
+    fetchElectionHistory(headers, targetId),
   ]);
 
   let dbRows: AnyObj[] = [];
@@ -311,7 +316,7 @@ export async function GET(req: NextRequest) {
         const uname = current.president.username || null;
         const openRes = await db.execute(sql`
           SELECT user_id FROM president_terms
-          WHERE country_id = ${IRAQ_ID} AND ended_at IS NULL AND source = 'live_api'
+          WHERE country_id = ${targetId} AND ended_at IS NULL AND source = 'live_api'
           ORDER BY started_at DESC
           LIMIT 1
         `);
@@ -320,12 +325,12 @@ export async function GET(req: NextRequest) {
           if (currentOpen) {
             await db.execute(sql`
               UPDATE president_terms SET ended_at = NOW(), updated_at = NOW()
-              WHERE country_id = ${IRAQ_ID} AND user_id = ${currentOpen} AND ended_at IS NULL AND source = 'live_api'
+              WHERE country_id = ${targetId} AND user_id = ${currentOpen} AND ended_at IS NULL AND source = 'live_api'
             `);
           }
           await db.execute(sql`
             INSERT INTO president_terms (country_id, user_id, username, snapshot, source)
-            VALUES (${IRAQ_ID}, ${pid}, ${uname}, ${JSON.stringify(current)}::jsonb, 'live_api')
+            VALUES (${targetId}, ${pid}, ${uname}, ${JSON.stringify(current)}::jsonb, 'live_api')
           `);
         }
       }
@@ -336,7 +341,7 @@ export async function GET(req: NextRequest) {
                  election_id, era_badge, era_label, is_golden_era,
                  highlights, regions_count, dev_score, source, edited_by, updated_at
           FROM president_terms
-          WHERE country_id = ${IRAQ_ID}
+          WHERE country_id = ${targetId}
           ORDER BY started_at DESC
           LIMIT 200
         `),
@@ -345,7 +350,7 @@ export async function GET(req: NextRequest) {
                  COALESCE((data->>'iraqCount')::int, 0) AS iraq_count,
                  COALESCE((data->>'iraqDevelopment')::numeric, 0) AS iraq_dev
           FROM map_snapshots
-          WHERE country_id = ${IRAQ_ID}
+          WHERE country_id = ${targetId}
           ORDER BY taken_at DESC
           LIMIT 180
         `).catch(() => ({ rows: [] as AnyObj[] })),

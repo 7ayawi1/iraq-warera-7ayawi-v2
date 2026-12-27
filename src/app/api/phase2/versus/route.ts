@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { resolveManagedCountry } from "@/lib/countries";
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
@@ -166,17 +167,15 @@ async function resolvePlayer(q: string, headers: Record<string, string>): Promis
   };
 }
 
-const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-
-async function resolveParty(q: string, headers: Record<string, string>): Promise<AnyObj | null> {
+async function resolveParty(q: string, headers: Record<string, string>, countryId: string): Promise<AnyObj | null> {
   const [countries, iraqPartiesResp, iraqGov] = await Promise.all([
     cacheGet<AnyObj[]>("meta:countries:all") ?? trpcGet("country.getAllCountries", undefined, headers),
-    cacheGet<AnyObj>("meta:iraq:parties") ?? trpcGet("party.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
-    cacheGet<AnyObj>("meta:iraq:gov") ?? trpcGet("government.getByCountryId", { countryId: IRAQ_ID }, headers),
+    cacheGet<AnyObj>(`meta:${countryId}:parties`) ?? trpcGet("party.getManyPaginated", { countryId, limit: 50 }, headers),
+    cacheGet<AnyObj>(`meta:${countryId}:gov`) ?? trpcGet("government.getByCountryId", { countryId }, headers),
   ]);
   if (Array.isArray(countries) && countries.length) cacheSet("meta:countries:all", countries, 5 * 60 * 1000);
-  if (iraqPartiesResp?.items?.length) cacheSet("meta:iraq:parties", iraqPartiesResp, 10 * 60 * 1000);
-  if (iraqGov) cacheSet("meta:iraq:gov", iraqGov, 5 * 60 * 1000);
+  if (iraqPartiesResp?.items?.length) cacheSet(`meta:${countryId}:parties`, iraqPartiesResp, 10 * 60 * 1000);
+  if (iraqGov) cacheSet(`meta:${countryId}:gov`, iraqGov, 5 * 60 * 1000);
 
   let party: AnyObj | null = null;
   if (isObjectId(q)) {
@@ -207,7 +206,7 @@ async function resolveParty(q: string, headers: Record<string, string>): Promise
   const councilIds: string[] = Array.isArray(party.councilMembers) ? party.councilMembers.filter((x: unknown) => typeof x === "string") : [];
   const congressListIds: string[] = Array.isArray(party.congressList) ? party.congressList.filter((x: unknown) => typeof x === "string") : [];
   const iraqCongressSet = new Set<string>(
-    party.country === IRAQ_ID && Array.isArray(iraqGov?.congressMembers) ? iraqGov.congressMembers : [],
+    party.country === countryId && Array.isArray(iraqGov?.congressMembers) ? iraqGov.congressMembers : [],
   );
   const congressSeats = memberIds.filter((id) => iraqCongressSet.has(id)).length;
   const isRuling = Boolean(c?.rulingParty && c.rulingParty === party._id);
@@ -303,6 +302,9 @@ async function resolveParty(q: string, headers: Record<string, string>): Promise
 
 export async function GET(req: NextRequest) {
   const mode = (req.nextUrl.searchParams.get("mode") || "country").toLowerCase();
+  const target = resolveManagedCountry(
+    req.nextUrl.searchParams.get("country") || req.nextUrl.searchParams.get("countryId"),
+  );
   const aQ = (req.nextUrl.searchParams.get("a") || "").trim();
   const bQ = (req.nextUrl.searchParams.get("b") || "").trim();
   if (!aQ || !bQ) {
@@ -312,17 +314,19 @@ export async function GET(req: NextRequest) {
     return Response.json({ error: "Invalid mode" }, { status: 400 });
   }
 
-  const ck = `versus:${mode}:${aQ.toLowerCase()}:${bQ.toLowerCase()}`;
+  const ck = `versus:${mode}:${target.id}:${aQ.toLowerCase()}:${bQ.toLowerCase()}`;
   const cached = cacheGet<AnyObj>(ck);
   if (cached) return Response.json({ ...cached, cacheStatus: "HIT" });
 
   const headers = upstreamHeaders(pickKey(req));
-  const resolver =
-    mode === "country" ? resolveCountry :
-    mode === "mu" ? resolveMu :
-    mode === "party" ? resolveParty :
-    resolvePlayer;
-  const [a, b] = await Promise.all([resolver(aQ, headers), resolver(bQ, headers)]);
+  const [a, b] =
+    mode === "country"
+      ? await Promise.all([resolveCountry(aQ, headers), resolveCountry(bQ, headers)])
+      : mode === "mu"
+        ? await Promise.all([resolveMu(aQ, headers), resolveMu(bQ, headers)])
+        : mode === "party"
+          ? await Promise.all([resolveParty(aQ, headers, target.id), resolveParty(bQ, headers, target.id)])
+          : await Promise.all([resolvePlayer(aQ, headers), resolvePlayer(bQ, headers)]);
   if (!a || !b) {
     return Response.json(
       { error: !a && !b ? "تعذّر العثور على الطرفين." : !a ? `لم يتم العثور على الطرف الأول (${aQ}).` : `لم يتم العثور على الطرف الثاني (${bQ}).` },

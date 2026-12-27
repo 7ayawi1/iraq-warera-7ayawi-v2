@@ -81,6 +81,10 @@
     },
   };
 
+  function getCountryCode() {
+    return String(p1.helpers.getCountry?.()?.code || "iq").toLowerCase();
+  }
+
   function toast(msg) {
     if (p1.helpers.showToast) p1.helpers.showToast(msg);
   }
@@ -175,11 +179,14 @@
   /* ===================== LOADERS ===================== */
   async function fetchReadiness(force = false) {
     if (p1.readinessLoading) return;
+    const cc = getCountryCode();
     p1.readinessLoading = true;
     p1.readinessErr = "";
     p1.helpers.rerender();
     try {
-      p1.readiness = await fetchJsonWithTimeout(`/api/readiness${force ? "?refresh=1" : ""}`, 55000);
+      const qs = new URLSearchParams({ country: cc });
+      if (force) qs.set("refresh", "1");
+      p1.readiness = await fetchJsonWithTimeout(`/api/readiness?${qs.toString()}`, 55000);
       fetchMetricsHistory(p1.metricsDays, false);
     } catch (e) {
       p1.readinessErr = e.message || "تعذّر جلب بيانات الجاهزية والوحدات";
@@ -191,11 +198,12 @@
 
   async function fetchMetricsHistory(days = p1.metricsDays, force = false) {
     if (p1.metricsLoading && !force) return;
+    const cc = getCountryCode();
     p1.metricsDays = days >= 20 ? 30 : 7;
     p1.metricsLoading = true;
     p1.metricsErr = "";
     try {
-      p1.metricsHistory = await fetchJsonWithTimeout(`/api/metrics/history?days=${p1.metricsDays}`, 30000);
+      p1.metricsHistory = await fetchJsonWithTimeout(`/api/metrics/history?country=${encodeURIComponent(cc)}&days=${p1.metricsDays}`, 30000);
     } catch (e) {
       p1.metricsErr = e.message || "تعذّر جلب منحنى التطور";
     } finally {
@@ -206,11 +214,14 @@
 
   async function fetchImmigration(force = false) {
     if (p1.immigrationLoading) return;
+    const cc = getCountryCode();
     p1.immigrationLoading = true;
     p1.immigrationErr = "";
     p1.helpers.rerender();
     try {
-      p1.immigration = await fetchJsonWithTimeout(`/api/immigration${force ? "?refresh=1" : ""}`, 55000);
+      const qs = new URLSearchParams({ country: cc });
+      if (force) qs.set("refresh", "1");
+      p1.immigration = await fetchJsonWithTimeout(`/api/immigration?${qs.toString()}`, 55000);
     } catch (e) {
       p1.immigrationErr = e.message || "تعذّر جلب أخبار التحركات والتجنيد";
     } finally {
@@ -221,6 +232,7 @@
 
   async function sendImmigrationDiscord() {
     if (p1.immNotifyLoading) return;
+    const cc = getCountryCode();
     p1.immNotifyLoading = true;
     p1.helpers.rerender();
     try {
@@ -231,7 +243,7 @@
         method: "POST",
         headers,
         credentials: "same-origin",
-        body: JSON.stringify({}),
+        body: JSON.stringify({ country: cc }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || res.status === 403) {
@@ -251,6 +263,7 @@
 
   async function fetchRadar(force = false) {
     if (p1.radarLoading) return;
+    const cc = getCountryCode();
     const prof = p1.helpers.getProfile?.();
     const uid = prof?._id || "";
     p1.radarLoading = true;
@@ -258,10 +271,10 @@
     p1.radarUserId = uid;
     p1.helpers.rerender();
     try {
-      const qs = new URLSearchParams();
+      const qs = new URLSearchParams({ country: cc });
       if (uid) qs.set("userId", uid);
       if (force) qs.set("refresh", "1");
-      p1.radar = await fetchJsonWithTimeout(`/api/loot-radar${qs.toString() ? "?" + qs.toString() : ""}`, 35000);
+      p1.radar = await fetchJsonWithTimeout(`/api/loot-radar?${qs.toString()}`, 35000);
     } catch (e) {
       p1.radarErr = e.message || "تعذّر جلب رادار اللوت والبونتي";
     } finally {
@@ -272,11 +285,14 @@
 
   async function fetchNewcomers(force = false) {
     if (p1.newcomersLoading) return;
+    const cc = getCountryCode();
     p1.newcomersLoading = true;
     p1.newcomersErr = "";
     p1.helpers.rerender();
     try {
-      p1.newcomers = await fetchJsonWithTimeout(`/api/newcomers${force ? "?refresh=1" : ""}`, 55000);
+      const qs = new URLSearchParams({ country: cc });
+      if (force) qs.set("refresh", "1");
+      p1.newcomers = await fetchJsonWithTimeout(`/api/newcomers?${qs.toString()}`, 55000);
     } catch (e) {
       p1.newcomersErr = e.message || "تعذّر جلب مدقق الجدد وغير المتبرعين";
     } finally {
@@ -1913,6 +1929,33 @@
 
   window.Phase1 = {
     configure(h) { Object.assign(p1.helpers, h); },
+    setCountry() {
+      p1.readiness = null;
+      p1.readinessErr = "";
+      p1.readinessLoading = false;
+      p1.expandedMu = null;
+      p1.metricsHistory = null;
+      p1.metricsErr = "";
+      p1.metricsLoading = false;
+      p1.immigration = null;
+      p1.immigrationErr = "";
+      p1.immigrationLoading = false;
+      p1.radar = null;
+      p1.radarErr = "";
+      p1.radarLoading = false;
+      p1.newcomers = null;
+      p1.newcomersErr = "";
+      p1.newcomersLoading = false;
+      const tab = p1.helpers.getTab?.();
+      if (tab === "readiness") {
+        fetchReadiness(false);
+        if (p1.readinessSub === "immigration") fetchImmigration(false);
+      } else if (tab === "radar") {
+        fetchRadar(false);
+      } else if (tab === "newcomers") {
+        fetchNewcomers(false);
+      }
+    },
     renderReadiness,
     renderRadar,
     renderNewcomers,

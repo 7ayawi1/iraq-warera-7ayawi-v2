@@ -3,11 +3,12 @@ import { db, hasDatabase } from "@/db";
 import { cacheGet, cacheSet, fetchWithTimeout, pickKey, upstreamHeaders } from "@/lib/warera";
 import {
   IRAQ_ID,
-  fetchAllIraqMus,
-  fetchAllIraqUserIds,
+  fetchAllCountryMus,
+  fetchAllCountryUserIds,
   fetchFullUsersBatched,
   trpcGetFast,
 } from "@/lib/mu-allocator";
+import { resolveManagedCountry } from "@/lib/countries";
 import { getCountryState } from "@/lib/countryState";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -208,15 +209,16 @@ export async function upsertDailyMetric(countryId: string, pt: Omit<DailyMetricP
 
 export function calcOilPerDayFromRegions(
   regsObj: Record<string, AnyObj>,
-  iraq: AnyObj,
+  countryObj: AnyObj,
   upgradesCfg: AnyObj,
+  countryId: string = IRAQ_ID,
 ): { oilPerHour: number; oilPerDay: number; activeCount: number; totalCount: number } {
-  const iraqCoreDev = Number(iraq?.coreDevelopment ?? iraq?.currentDevelopment ?? 0);
+  const coreDev = Number(countryObj?.coreDevelopment ?? countryObj?.currentDevelopment ?? 0);
   let oilPerHour = 0;
   let activeCount = 0;
   let totalCount = 0;
   for (const r of Object.values(regsObj || {})) {
-    if (r?.country !== IRAQ_ID) continue;
+    if (r?.country !== countryId) continue;
     const upObj = r?.upgradesV2?.upgrades || {};
     const activeObj = r?.activeUpgradeLevels || {};
     const rDev = Number(r.development ?? 0);
@@ -232,7 +234,7 @@ export function calcOilPerDayFromRegions(
       if (!cfg) continue;
       let raw = 0;
       if (typeof cfg.maintenanceCostCountryDevScale === "number") {
-        raw = Math.max(Number(cfg.minimumMaintenanceCost || 0), cfg.maintenanceCostCountryDevScale * iraqCoreDev);
+        raw = Math.max(Number(cfg.minimumMaintenanceCost || 0), cfg.maintenanceCostCountryDevScale * coreDev);
       } else if (typeof cfg.maintenanceCostRegionDevScale === "number") {
         raw = Math.max(Number(cfg.minimumMaintenanceCost || 0), cfg.maintenanceCostRegionDevScale * rDev);
       } else if (typeof cfg.maintenanceCost === "number") {
@@ -249,20 +251,28 @@ export function calcOilPerDayFromRegions(
   };
 }
 
-export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string>, force = false) {
-  const ck = "iraq:alert:snapshot:v1";
+export async function gatherLiveIraqAlertSnapshot(
+  headers: Record<string, string>,
+  force = false,
+  countryId: string = IRAQ_ID,
+) {
+  const ck = `country:alert:snapshot:${countryId}:v1`;
   if (!force) {
     const hit = cacheGet<AnyObj>(ck);
     if (hit) return hit;
   }
+
+  const readinessCache =
+    cacheGet<AnyObj>(`phase1:readiness:${countryId}:v6`) ??
+    (countryId === IRAQ_ID ? cacheGet<AnyObj>("iraq:phase1:readiness:v5") : undefined);
 
   const [countriesRaw, regsObjRaw, gameConfigRaw, battlesRaw, readinessCached, stateRow] = await Promise.all([
     cacheGet<AnyObj[]>("meta:countries") ?? cacheGet<AnyObj[]>("meta:countries:all") ?? trpcGetFast("country.getAllCountries", undefined, headers, 12000),
     cacheGet<Record<string, AnyObj>>("meta:regions") ?? cacheGet<Record<string, AnyObj>>("meta:regions:obj") ?? trpcGetFast("region.getRegionsObject", undefined, headers, 15000),
     cacheGet<AnyObj>("meta:gameConfig") ?? trpcGetFast("gameConfig.getGameConfig", undefined, headers, 12000),
     trpcGetFast("battle.getBattles", { isActive: true, limit: 100 }, headers, 12000),
-    Promise.resolve(cacheGet<AnyObj>("iraq:phase1:readiness:v5")),
-    hasDatabase ? getCountryState(IRAQ_ID).catch(() => null) : Promise.resolve(null),
+    Promise.resolve(readinessCache),
+    hasDatabase ? getCountryState(countryId).catch(() => null) : Promise.resolve(null),
   ]);
 
   const countries: AnyObj[] = Array.isArray(countriesRaw) ? countriesRaw : [];
@@ -273,7 +283,8 @@ export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string
 
   const countryById = new Map<string, AnyObj>();
   for (const c of countries) if (c?._id) countryById.set(c._id, c);
-  const iraq = countryById.get(IRAQ_ID) || countries.find((c) => c.code === "iq") || {};
+  const managed = resolveManagedCountry(countryId);
+  const targetCountry = countryById.get(countryId) || countries.find((c) => c.code === managed.code) || {};
 
   // Compute pill metrics from cached readiness OR light full-user batch if empty (on cron)
   let buffed = Number(readinessCached?.readiness?.buffed ?? 0);
@@ -283,13 +294,13 @@ export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string
   let totalPlayers = Number(readinessCached?.readiness?.sampledPlayers ?? 0);
 
   if (!totalPlayers) {
-    const roster = await fetchAllIraqUserIds(headers, false);
+    const roster = await fetchAllCountryUserIds(countryId, headers, false);
     const ids = roster.map((u) => u?._id).filter((x): x is string => typeof x === "string");
     if (ids.length) {
       const fullMap = await fetchFullUsersBatched(ids, headers, false);
-      const iqUsers = [...fullMap.values()].filter((u) => u?.country === IRAQ_ID);
-      totalPlayers = iqUsers.length;
-      for (const u of iqUsers) {
+      const cUsers = [...fullMap.values()].filter((u) => u?.country === countryId);
+      totalPlayers = cUsers.length;
+      for (const u of cUsers) {
         const atk = u?.skills?.attack || {};
         const hp = u?.skills?.health || {};
         const hg = u?.skills?.hunger || {};
@@ -307,7 +318,7 @@ export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string
   }
 
   const pillsCoveragePct = totalPlayers > 0 ? Math.round((buffed / totalPlayers) * 1000) / 10 : 0;
-  const oilMetrics = calcOilPerDayFromRegions(regsObj, iraq, gameConfigRaw?.upgradesConfig || {});
+  const oilMetrics = calcOilPerDayFromRegions(regsObj, targetCountry, gameConfigRaw?.upgradesConfig || {}, countryId);
   const treasuryStock = (stateRow?.treasury || {}) as AnyObj;
   const oilStock = Number(treasuryStock.oil ?? 0);
   const paperStock = Number(treasuryStock.paper ?? 0);
@@ -319,10 +330,10 @@ export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string
   const activeIraqBattles = (battlesRaw?.items || [])
     .filter(
       (b: AnyObj) =>
-        b?.attacker?.country === IRAQ_ID ||
-        b?.defender?.country === IRAQ_ID ||
-        (b?.attacker?.countryOrders || []).includes(IRAQ_ID) ||
-        (b?.defender?.countryOrders || []).includes(IRAQ_ID),
+        b?.attacker?.country === countryId ||
+        b?.defender?.country === countryId ||
+        (b?.attacker?.countryOrders || []).includes(countryId) ||
+        (b?.defender?.countryOrders || []).includes(countryId),
     )
     .map((b: AnyObj) => {
       const atkC = b?.attacker?.country ? countryById.get(b.attacker.country) : null;
@@ -341,7 +352,7 @@ export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string
       };
     });
 
-  const iraqRegionsCount = Object.values(regsObj).filter((r) => r?.country === IRAQ_ID).length;
+  const countryRegionsCount = Object.values(regsObj).filter((r) => r?.country === countryId).length;
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const metricPoint: Omit<DailyMetricPoint, "label" | "source"> = {
@@ -352,23 +363,24 @@ export async function gatherLiveIraqAlertSnapshot(headers: Record<string, string
     pillsCoveragePct,
     readyToFight,
     totalPlayers,
-    treasuryMoney: Math.round(Number(iraq?.money ?? 0) * 100) / 100,
-    dailyIncome: Math.round(Number(iraq?.income?.total ?? 0) * 100) / 100,
-    population: Number(iraq?.currentPopulation ?? 0),
-    activePop: Number(iraq?.rankings?.countryActivePopulation?.value ?? 0),
-    development: Math.round(Number(iraq?.currentDevelopment ?? 0) * 100) / 100,
-    regionsCount: iraqRegionsCount,
-    weeklyDmg: Number(iraq?.rankings?.weeklyCountryDamages?.value ?? 0),
+    treasuryMoney: Math.round(Number(targetCountry?.money ?? 0) * 100) / 100,
+    dailyIncome: Math.round(Number(targetCountry?.income?.total ?? 0) * 100) / 100,
+    population: Number(targetCountry?.currentPopulation ?? 0),
+    activePop: Number(targetCountry?.rankings?.countryActivePopulation?.value ?? 0),
+    development: Math.round(Number(targetCountry?.currentDevelopment ?? 0) * 100) / 100,
+    regionsCount: countryRegionsCount,
+    weeklyDmg: Number(targetCountry?.rankings?.weeklyCountryDamages?.value ?? 0),
     oilPerDay: oilMetrics.oilPerDay,
     oilStock,
     paperStock,
   };
 
-  await upsertDailyMetric(IRAQ_ID, metricPoint);
+  await upsertDailyMetric(countryId, metricPoint);
 
   const out = {
     fetchedAt: new Date().toISOString(),
-    iraq,
+    countryId,
+    iraq: targetCountry,
     metricPoint,
     oilMetrics,
     oilStock,
@@ -386,7 +398,7 @@ export async function getDailyMetricsHistory(
   headers: Record<string, string>,
 ) {
   const safeDays = days >= 20 ? 30 : 7;
-  const liveSnap = await gatherLiveIraqAlertSnapshot(headers, false).catch(() => null);
+  const liveSnap = await gatherLiveIraqAlertSnapshot(headers, false, countryId).catch(() => null);
 
   const byDate = new Map<string, DailyMetricPoint>();
 
@@ -522,29 +534,37 @@ export async function getDailyMetricsHistory(
   };
 }
 
-export async function syncAndLoadImmigration(headers: Record<string, string>, force = false) {
-  const ck = "iraq:immigration:v1";
+export async function syncAndLoadImmigration(
+  headers: Record<string, string>,
+  force = false,
+  countryId: string = IRAQ_ID,
+) {
+  const ck = `country:immigration:${countryId}:v1`;
   if (!force) {
     const hit = cacheGet<AnyObj>(ck);
     if (hit) return hit;
   }
 
-  // Baseline IDs from local snapshot so departures since snapshot are always caught
-  let baselineIds: string[] = [];
-  try {
-    const raw = await readFile(path.join(process.cwd(), "public", "data", "iraq-live.json"), "utf8");
-    const j = JSON.parse(raw);
-    baselineIds = (j?.players || []).map((p: AnyObj) => p?._id).filter((x: unknown): x is string => typeof x === "string");
-  } catch {}
+  const managed = resolveManagedCountry(countryId);
 
-  const [rosterStubs, iraqMus, countriesResp, dbKnownRow] = await Promise.all([
-    fetchAllIraqUserIds(headers, force),
-    fetchAllIraqMus(headers, force),
+  // Baseline IDs from local snapshot (only for Iraq) so departures since snapshot are caught immediately
+  let baselineIds: string[] = [];
+  if (countryId === IRAQ_ID) {
+    try {
+      const raw = await readFile(path.join(process.cwd(), "public", "data", "iraq-live.json"), "utf8");
+      const j = JSON.parse(raw);
+      baselineIds = (j?.players || []).map((p: AnyObj) => p?._id).filter((x: unknown): x is string => typeof x === "string");
+    } catch {}
+  }
+
+  const [rosterStubs, countryMus, countriesResp, dbKnownRow] = await Promise.all([
+    fetchAllCountryUserIds(countryId, headers, force),
+    fetchAllCountryMus(countryId, headers, force),
     cacheGet<AnyObj[]>("meta:countries") ?? trpcGetFast("country.getAllCountries", undefined, headers, 12000),
     hasDatabase
       ? (async () => {
           await ensureAlertAndMetricsTables();
-          const res = await db.execute(sql`SELECT known_roster FROM discord_alert_state WHERE country_id = ${IRAQ_ID} LIMIT 1`);
+          const res = await db.execute(sql`SELECT known_roster FROM discord_alert_state WHERE country_id = ${countryId} LIMIT 1`);
           return (res.rows?.[0] as AnyObj | undefined)?.known_roster || [];
         })().catch(() => [])
       : Promise.resolve([]),
@@ -556,7 +576,7 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
   for (const c of countries) if (c?._id) countryMap.set(c._id, c);
 
   const muNameMap = new Map<string, string>();
-  for (const m of iraqMus) if (m?._id) muNameMap.set(m._id, m.name || "وحدة عسكرية");
+  for (const m of countryMus) if (m?._id) muNameMap.set(m._id, m.name || "وحدة عسكرية");
 
   const currentRosterIds = new Set<string>(rosterStubs.map((u) => u._id).filter(Boolean));
   const previousRosterIds = new Set<string>([
@@ -564,7 +584,7 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
     ...(Array.isArray(dbKnownRow) ? dbKnownRow.filter((x): x is string => typeof x === "string") : []),
   ]);
 
-  // IDs that disappeared from Iraq roster -> inspect to confirm departure destination country!
+  // IDs that disappeared from roster -> inspect to confirm departure destination country
   const missingFromCurrent = [...previousRosterIds].filter((id) => !currentRosterIds.has(id));
   const poolToFetch = new Set<string>([...currentRosterIds, ...missingFromCurrent]);
   const fullMap = await fetchFullUsersBatched([...poolToFetch], headers, force);
@@ -581,7 +601,7 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
     const muId = u.mu || null;
     const muName = muId ? muNameMap.get(muId) || null : null;
 
-    if (u.country === IRAQ_ID) {
+    if (u.country === countryId) {
       const citChangedAt = u?.dates?.lastCitizenshipChangeAt || u?.dates?.citizenSince || null;
       const createdAt = u?.createdAt || null;
       const citTs = citChangedAt ? new Date(citChangedAt).getTime() : 0;
@@ -600,12 +620,12 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
           weeklyDmg: wDmg,
           muId,
           muName,
-          movementKind: isTransfer ? "هجرة / تجنيد إلى العراق" : "مواطن جديد",
+          movementKind: isTransfer ? `هجرة / تجنيد إلى ${managed.nameAr}` : "مواطن جديد",
           isTransfer,
           occurredAt: (citTs >= crTs ? citChangedAt : createdAt) || new Date().toISOString(),
         });
       }
-    } else if (u.country && u.country !== IRAQ_ID && previousRosterIds.has(u._id)) {
+    } else if (u.country && u.country !== countryId && previousRosterIds.has(u._id)) {
       const dest = countryMap.get(u.country);
       departed.push({
         userId: u._id,
@@ -627,7 +647,6 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
   joined.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime() || b.level - a.level);
   departed.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime() || b.weeklyDmg - a.weeklyDmg);
 
-  // Persist into DB if available so historical departures/arrivals remain tracked across days!
   if (hasDatabase) {
     try {
       await ensureAlertAndMetricsTables();
@@ -637,7 +656,7 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
             country_id, user_id, username, avatar_url, level, weekly_dmg,
             movement_type, mu_id, mu_name, occurred_at
           ) VALUES (
-            ${IRAQ_ID}, ${j.userId}, ${j.username}, ${j.avatarUrl}, ${j.level}, ${Math.round(j.weeklyDmg)},
+            ${countryId}, ${j.userId}, ${j.username}, ${j.avatarUrl}, ${j.level}, ${Math.round(j.weeklyDmg)},
             'joined', ${j.muId}, ${j.muName}, ${new Date(j.occurredAt).toISOString()}::timestamptz
           )
           ON CONFLICT (country_id, user_id, movement_type, occurred_at) DO UPDATE SET
@@ -653,7 +672,7 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
             country_id, user_id, username, avatar_url, level, weekly_dmg,
             movement_type, other_country_id, other_country_code, other_country_name, mu_id, mu_name, occurred_at
           ) VALUES (
-            ${IRAQ_ID}, ${d.userId}, ${d.username}, ${d.avatarUrl}, ${d.level}, ${Math.round(d.weeklyDmg)},
+            ${countryId}, ${d.userId}, ${d.username}, ${d.avatarUrl}, ${d.level}, ${Math.round(d.weeklyDmg)},
             'departed', ${d.newCountryId}, ${d.newCountryCode}, ${d.newCountryName}, ${d.muId}, ${d.muName},
             ${new Date(d.occurredAt).toISOString()}::timestamptz
           )
@@ -663,12 +682,11 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
             other_country_name = EXCLUDED.other_country_name
         `);
       }
-      // Update known Iraqi roster snapshot for future diffing (cap 4000 IDs cleanly)
       const nextRoster = [...currentRosterIds].slice(0, 4000);
       if (nextRoster.length) {
         await db.execute(sql`
           INSERT INTO discord_alert_state (country_id, known_roster, updated_at)
-          VALUES (${IRAQ_ID}, ${JSON.stringify(nextRoster)}::jsonb, NOW())
+          VALUES (${countryId}, ${JSON.stringify(nextRoster)}::jsonb, NOW())
           ON CONFLICT (country_id) DO UPDATE SET
             known_roster = EXCLUDED.known_roster,
             updated_at = NOW()
@@ -683,7 +701,6 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
   const joined7d = joined.filter((x) => nowMs - new Date(x.occurredAt).getTime() <= 7 * 86400000).length;
   const departed7d = departed.filter((x) => nowMs - new Date(x.occurredAt).getTime() <= 7 * 86400000).length;
 
-  // Group departures by destination country
   const destSummaryMap = new Map<string, { code: string; name: string; count: number }>();
   for (const d of departed) {
     const key = d.newCountryId || d.newCountryCode || "other";
@@ -694,6 +711,8 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
 
   const result = {
     fetchedAt: new Date().toISOString(),
+    countryId,
+    countryNameAr: managed.nameAr,
     summary: {
       totalIraqCitizens: currentRosterIds.size,
       joined24h,
@@ -715,6 +734,7 @@ export async function syncAndLoadImmigration(headers: Record<string, string>, fo
 export async function getDiscordConfigState(countryId = IRAQ_ID) {
   const envWebhook = (process.env.DISCORD_WEBHOOK_URL || "").trim();
   let dbWebhook = "";
+  let parentDbWebhook = "";
   let settings: DiscordAlertThresholds = { ...DEFAULT_THRESHOLDS };
   let sentLog: Array<{ key: string; kind: string; title: string; sentAt: string }> = [];
 
@@ -722,9 +742,14 @@ export async function getDiscordConfigState(countryId = IRAQ_ID) {
     try {
       await ensureAlertAndMetricsTables();
       const res = await db.execute(
-        sql`SELECT webhook_url, settings, sent_log FROM discord_alert_state WHERE country_id = ${countryId} LIMIT 1`,
+        sql`SELECT country_id, webhook_url, settings, sent_log FROM discord_alert_state WHERE country_id IN (${countryId}, ${IRAQ_ID})`,
       );
-      const row = (res.rows?.[0] || null) as AnyObj | null;
+      const rows = (res.rows || []) as AnyObj[];
+      const row = rows.find((r) => r.country_id === countryId);
+      const parentRow = rows.find((r) => r.country_id === IRAQ_ID);
+      if (parentRow && typeof parentRow.webhook_url === "string") {
+        parentDbWebhook = parentRow.webhook_url.trim();
+      }
       if (row) {
         dbWebhook = typeof row.webhook_url === "string" ? row.webhook_url.trim() : "";
         if (row.settings && typeof row.settings === "object") {
@@ -744,10 +769,19 @@ export async function getDiscordConfigState(countryId = IRAQ_ID) {
       settings = { ...DEFAULT_THRESHOLDS, ...(memCfg.settings || {}) };
       sentLog = memCfg.sentLog || [];
     }
+    if (!dbWebhook && countryId !== IRAQ_ID) {
+      parentDbWebhook = cacheGet<AnyObj>(`discord:cfg:${IRAQ_ID}`)?.webhookUrl || "";
+    }
   }
 
-  const effectiveWebhook = envWebhook || dbWebhook;
-  const webhookSource = envWebhook ? "env" : dbWebhook ? "db" : "none";
+  const effectiveWebhook = envWebhook || dbWebhook || (countryId !== IRAQ_ID ? parentDbWebhook : "");
+  const webhookSource = envWebhook
+    ? "env"
+    : dbWebhook
+      ? "db"
+      : countryId !== IRAQ_ID && parentDbWebhook
+        ? "inherited_iraq"
+        : "none";
   return {
     effectiveWebhook,
     webhookConfigured: Boolean(effectiveWebhook),
@@ -780,15 +814,18 @@ export async function sendDiscordWebhookPayload(webhookUrl: string, payload: Any
 }
 
 export async function evaluateAndDispatchAlerts(opts: {
+  countryId?: string;
   reqHeaders?: Record<string, string>;
   forceSummary?: boolean;
   sendNewOnly?: boolean;
   includeImmigration?: boolean;
   triggerSource?: string;
 }) {
+  const countryId = opts.countryId || IRAQ_ID;
+  const managed = resolveManagedCountry(countryId);
   const headers = opts.reqHeaders || upstreamHeaders(pickKey(new Request("https://local")));
-  const cfg = await getDiscordConfigState(IRAQ_ID);
-  const snap = await gatherLiveIraqAlertSnapshot(headers, false);
+  const cfg = await getDiscordConfigState(countryId);
+  const snap = await gatherLiveIraqAlertSnapshot(headers, false, countryId);
   const t = cfg.settings;
 
   const mp = snap.metricPoint;
@@ -802,22 +839,22 @@ export async function evaluateAndDispatchAlerts(opts: {
   const alertsToSend: Array<{ key: string; kind: string; title: string; embed: AnyObj }> = [];
 
   if (lowPillsTriggered) {
-    const key = `pills:${todayKey}`;
+    const key = `pills:${countryId}:${todayKey}`;
     if (!opts.sendNewOnly || !sentKeys.has(key)) {
       alertsToSend.push({
         key,
         kind: "low_pills",
-        title: `انخفاض تغطية الحبوب إلى ${mp.pillsCoveragePct}%`,
+        title: `انخفاض تغطية الحبوب في ${managed.nameAr} إلى ${mp.pillsCoveragePct}%`,
         embed: {
-          title: "💊 تنبيه جاهزية الحبوب — جمهورية العراق",
+          title: `💊 تنبيه جاهزية الحبوب — ${managed.nameAr}`,
           color: 0xd94848,
-          description: `تغطية الحبوب اليوم انخفضت إلى **${mp.pillsCoveragePct}%** (أقل من الحد المعتمد **${t.minPillCoveragePct}%**).`,
+          description: `تغطية الحبوب اليوم في **${managed.nameAr}** انخفضت إلى **${mp.pillsCoveragePct}%** (أقل من الحد المعتمد **${t.minPillCoveragePct}%**).`,
           fields: [
             { name: "مفعّلو Buff", value: `${mp.pillsBuffed} لاعب`, inline: true },
             { name: "بدون حبة", value: `${mp.pillsNoPill} لاعب`, inline: true },
             { name: "عليهم Debuff", value: `${mp.pillsDebuffed} لاعب`, inline: true },
           ],
-          footer: { text: "موقع العراق (7ayawi) · تنبيهات القيادة التلقائية" },
+          footer: { text: `موقع العراق (7ayawi) · ${managed.shortRole}` },
           timestamp: new Date().toISOString(),
         },
       });
@@ -825,22 +862,22 @@ export async function evaluateAndDispatchAlerts(opts: {
   }
 
   if (lowOilTriggered) {
-    const key = `oil:${todayKey}`;
+    const key = `oil:${countryId}:${todayKey}`;
     if (!opts.sendNewOnly || !sentKeys.has(key)) {
       alertsToSend.push({
         key,
         kind: "low_oil",
-        title: `مخزون النفط يكفي ${snap.oilDaysRemaining} يوم فقط`,
+        title: `مخزون النفط في ${managed.nameAr} يكفي ${snap.oilDaysRemaining} يوم فقط`,
         embed: {
-          title: "🛢️ تحذير مخزون النفط الحرج — جمهورية العراق",
+          title: `🛢️ تحذير مخزون النفط الحرج — ${managed.nameAr}`,
           color: 0xf59e0b,
-          description: `مخزون النفط في الخزينة يكفي لـ **${snap.oilDaysRemaining} يوم** فقط (أقل من **${t.minOilDays} أيام**)!`,
+          description: `مخزون النفط في خزينة **${managed.nameAr}** يكفي لـ **${snap.oilDaysRemaining} يوم** فقط (أقل من **${t.minOilDays} أيام**)!`,
           fields: [
             { name: "المخزون المسجّل", value: `${snap.oilStock.toLocaleString("en-US")} نفط`, inline: true },
             { name: "الاستهلاك اليومي", value: `${snap.oilMetrics.oilPerDay.toLocaleString("en-US")} نفط/يوم`, inline: true },
             { name: "المنشآت المفعّلة", value: `${snap.oilMetrics.activeCount} / ${snap.oilMetrics.totalCount}`, inline: true },
           ],
-          footer: { text: "موقع العراق (7ayawi) · مراقبة صيانة المباني" },
+          footer: { text: `موقع العراق (7ayawi) · ${managed.shortRole}` },
           timestamp: new Date().toISOString(),
         },
       });
@@ -849,14 +886,14 @@ export async function evaluateAndDispatchAlerts(opts: {
 
   if (t.notifyNewBattles && battles.length > 0) {
     for (const b of battles.slice(0, 5)) {
-      const key = `battle:${b._id}`;
+      const key = `battle:${countryId}:${b._id}`;
       if (!opts.sendNewOnly || !sentKeys.has(key)) {
         alertsToSend.push({
           key,
           kind: "new_battle",
-          title: `معركة عراقية نشطة: ${b.regionName}`,
+          title: `معركة نشطة (${managed.nameAr}): ${b.regionName}`,
           embed: {
-            title: `⚔️ فتح معركة عراقية جديدة — ${b.regionName}`,
+            title: `⚔️ فتح معركة جديدة (${managed.nameAr}) — ${b.regionName}`,
             color: 0xef4444,
             description: `**${b.attackerName}** ⬅️ **${b.defenderName}**`,
             fields: [
@@ -864,7 +901,7 @@ export async function evaluateAndDispatchAlerts(opts: {
               { name: "النوع", value: b.type, inline: true },
               { name: "الضرر الحالي", value: Number(b.totalDmg || 0).toLocaleString("en-US"), inline: true },
             ],
-            footer: { text: "موقع العراق (7ayawi) · غرفة عمليات الحرب" },
+            footer: { text: `موقع العراق (7ayawi) · ${managed.shortRole}` },
             timestamp: new Date().toISOString(),
           },
         });
@@ -873,24 +910,24 @@ export async function evaluateAndDispatchAlerts(opts: {
   }
 
   if (opts.includeImmigration || (t.notifyImmigration && opts.forceSummary)) {
-    const imm = await syncAndLoadImmigration(headers, false).catch(() => null);
+    const imm = await syncAndLoadImmigration(headers, false, countryId).catch(() => null);
     if (imm && (imm.summary.joined24h > 0 || imm.summary.departedTotal > 0)) {
-      const key = `imm:${todayKey}`;
+      const key = `imm:${countryId}:${todayKey}`;
       if (!opts.sendNewOnly || !sentKeys.has(key)) {
         const jLines = (imm.joined || []).slice(0, 6).map((j: AnyObj) => `• **${j.username}** (Lv.${j.level}) — ${j.movementKind}`).join("\n") || "لا يوجد";
         const dLines = (imm.departed || []).slice(0, 6).map((d: AnyObj) => `• **${d.username}** (Lv.${d.level}) ⬅️ **${d.newCountryName}**`).join("\n") || "لا يوجد";
         alertsToSend.push({
           key,
           kind: "immigration",
-          title: `تحركات المواطنين: +${imm.summary.joined7d} منضم / ${imm.summary.departedTotal} مغادر`,
+          title: `تحركات ${managed.nameAr}: +${imm.summary.joined7d} منضم / ${imm.summary.departedTotal} مغادر`,
           embed: {
-            title: "✈️ تقرير التحركات والتجنيد — جمهورية العراق",
+            title: `✈️ تقرير التحركات والتجنيد — ${managed.nameAr}`,
             color: 0x38bdf8,
             fields: [
               { name: `🟢 منضمون جدد (24س: ${imm.summary.joined24h} · 7ي: ${imm.summary.joined7d})`, value: jLines, inline: false },
               { name: `🔴 مغادرون (${imm.summary.departedTotal})`, value: dLines, inline: false },
             ],
-            footer: { text: "موقع العراق (7ayawi) · رصد التحركات" },
+            footer: { text: `موقع العراق (7ayawi) · ${managed.shortRole}` },
             timestamp: new Date().toISOString(),
           },
         });
@@ -900,20 +937,20 @@ export async function evaluateAndDispatchAlerts(opts: {
 
   if (opts.forceSummary && alertsToSend.length === 0) {
     alertsToSend.push({
-      key: `summary:${Date.now()}`,
+      key: `summary:${countryId}:${Date.now()}`,
       kind: "daily_summary",
-      title: "التقرير اليومي لحالة العراق",
+      title: `التقرير اليومي لحالة ${managed.nameAr}`,
       embed: {
-        title: "🇮🇶 الملخص اليومي لحالة العراق — WarEra",
+        title: `📊 الملخص اليومي لحالة ${managed.nameAr} — WarEra`,
         color: 0x10b981,
-        description: "تم فحص جميع مؤشرات العراق الآن؛ الوضع تحت السيطرة.",
+        description: `تم فحص جميع مؤشرات **${managed.nameAr}** (${managed.shortRole}) الآن؛ الوضع تحت السيطرة.`,
         fields: [
           { name: "💊 تغطية الحبوب", value: `${mp.pillsCoveragePct}% (${mp.pillsBuffed} مفعّل)`, inline: true },
           { name: "💰 الخزينة / الدخل", value: `$${mp.treasuryMoney.toLocaleString("en-US")} (+$${mp.dailyIncome}/ي)`, inline: true },
           { name: "⚔️ المعارك النشطة", value: `${battles.length} معركة`, inline: true },
           { name: "🛢️ كفاية النفط", value: snap.oilDaysRemaining !== null ? `${snap.oilDaysRemaining} يوم (${snap.oilMetrics.oilPerDay}/ي)` : `استهلاك ${snap.oilMetrics.oilPerDay}/ي`, inline: true },
         ],
-        footer: { text: "موقع العراق (7ayawi) · المطور 7ayawi" },
+        footer: { text: `موقع العراق (7ayawi) · ${managed.shortRole}` },
         timestamp: new Date().toISOString(),
       },
     });
@@ -924,10 +961,9 @@ export async function evaluateAndDispatchAlerts(opts: {
   const newlySent: Array<{ key: string; kind: string; title: string; sentAt: string }> = [];
 
   if (alertsToSend.length > 0 && cfg.effectiveWebhook) {
-    // Discord allows up to 10 embeds per webhook message
     const chunk = alertsToSend.slice(0, 10);
     const res = await sendDiscordWebhookPayload(cfg.effectiveWebhook, {
-      username: "غرفة عمليات العراق — WarEra",
+      username: `غرفة عمليات ${managed.nameAr} — WarEra`,
       embeds: chunk.map((a) => a.embed),
     });
     if (res.ok) {
@@ -948,20 +984,21 @@ export async function evaluateAndDispatchAlerts(opts: {
         await ensureAlertAndMetricsTables();
         await db.execute(sql`
           INSERT INTO discord_alert_state (country_id, sent_log, updated_at)
-          VALUES (${IRAQ_ID}, ${JSON.stringify(mergedLog)}::jsonb, NOW())
+          VALUES (${countryId}, ${JSON.stringify(mergedLog)}::jsonb, NOW())
           ON CONFLICT (country_id) DO UPDATE SET
             sent_log = EXCLUDED.sent_log,
             updated_at = NOW()
         `);
       } catch {}
     } else {
-      const memCfg = cacheGet<AnyObj>(`discord:cfg:${IRAQ_ID}`) || {};
-      cacheSet(`discord:cfg:${IRAQ_ID}`, { ...memCfg, sentLog: mergedLog }, 24 * 60 * 60 * 1000);
+      const memCfg = cacheGet<AnyObj>(`discord:cfg:${countryId}`) || {};
+      cacheSet(`discord:cfg:${countryId}`, { ...memCfg, sentLog: mergedLog }, 24 * 60 * 60 * 1000);
     }
   }
 
   return {
     evaluatedAt: new Date().toISOString(),
+    countryId,
     triggerSource: opts.triggerSource || "manual",
     webhookConfigured: cfg.webhookConfigured,
     sentCount,

@@ -158,6 +158,9 @@
     presShowAll: false,
   };
 
+  function getCountry() {
+    return p4.helpers.getCountry?.() || { id: IRAQ_ID, code: "iq", nameAr: "العراق", isProxy: false };
+  }
   function toast(msg) {
     if (p4.helpers.showToast) p4.helpers.showToast(msg);
   }
@@ -193,11 +196,14 @@
 
   async function loadCompanies(force) {
     if (p4.compLoading) return;
+    const mc = getCountry();
     p4.compLoading = true;
     p4.compErr = "";
     if (force) rerender();
     try {
-      const res = await fetch(`/api/companies?limit=${encodeURIComponent(p4.compLimit)}${force ? "&refresh=1" : ""}`);
+      const qs = new URLSearchParams({ country: mc.code, limit: String(p4.compLimit) });
+      if (force) qs.set("refresh", "1");
+      const res = await fetch(`/api/companies?${qs.toString()}`);
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
       p4.compData = data;
@@ -211,15 +217,18 @@
 
   async function loadArchive(force) {
     if (p4.mapLoading || p4.presLoading) return;
+    const mc = getCountry();
     p4.mapLoading = true;
     p4.presLoading = true;
     p4.mapErr = "";
     p4.presErr = "";
     if (force) rerender();
     try {
+      const pQs = new URLSearchParams({ country: mc.code });
+      if (force) pQs.set("refresh", "1");
       const [mRes, pRes] = await Promise.all([
-        fetch(`/api/map/history?countryId=${IRAQ_ID}&days=90`).then((r) => r.json()),
-        fetch(`/api/presidents${force ? "?refresh=1" : ""}`).then((r) => r.json()),
+        fetch(`/api/map/history?country=${encodeURIComponent(mc.code)}&countryId=${encodeURIComponent(mc.id)}&days=90`).then((r) => r.json()),
+        fetch(`/api/presidents?${pQs.toString()}`).then((r) => r.json()),
       ]);
       p4.mapData = mRes;
       p4.mapIndex = Math.max(0, (mRes?.snapshots?.length || 1) - 1);
@@ -1223,6 +1232,22 @@
   window.Phase4 = {
     configure(h) {
       Object.assign(p4.helpers, h);
+    },
+    setCountry() {
+      p4.compData = null;
+      p4.compErr = "";
+      p4.compLoading = false;
+      p4.mapData = null;
+      p4.mapErr = "";
+      p4.mapLoading = false;
+      p4.presData = null;
+      p4.presErr = "";
+      p4.presLoading = false;
+      p4.presEditKey = null;
+      if (p4.helpers.getTab?.() === "phase4") {
+        if (p4.sub === "companies") loadCompanies(false);
+        else if (p4.sub === "archive") loadArchive(false);
+      }
     },
     renderPhase4Tab,
     bindEvents,

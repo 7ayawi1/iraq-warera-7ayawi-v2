@@ -6,18 +6,18 @@ import {
   IRAQ_ID,
   MU_CAPACITY,
   computeMuRecommendations,
-  fetchAllIraqMus,
-  fetchAllIraqUserIds,
+  fetchAllCountryMus,
+  fetchAllCountryUserIds,
   fetchFullUsersBatched,
   fetchLiteUsersBatched,
   trpcGetFast,
 } from "@/lib/mu-allocator";
+import { resolveManagedCountry } from "@/lib/countries";
 import { upsertDailyMetric } from "@/lib/alerts-and-metrics";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const CACHE_KEY = "iraq:phase1:readiness:v5";
 const CACHE_TTL_MS = 4 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -239,9 +239,12 @@ async function readLocalPlayerIds(): Promise<string[]> {
 }
 
 export async function GET(req: NextRequest) {
-  const force = req.nextUrl.searchParams.get("refresh") === "1";
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
+  const force = sp.get("refresh") === "1";
+  const cacheKey = `phase1:readiness:${target.id}:v6`;
   if (!force) {
-    const cached = cacheGet<AnyObj>(CACHE_KEY);
+    const cached = cacheGet<AnyObj>(cacheKey);
     if (cached) return Response.json({ ...cached, cacheStatus: "HIT" });
   }
 
@@ -250,20 +253,18 @@ export async function GET(req: NextRequest) {
   const fetchedAt = Date.now();
 
   try {
-    // 1. Fetch ALL Iraqi citizens, ALL Iraqi MUs, and baseline local IDs in parallel
-    const [allRoster, iraqMusList, localIds] = await Promise.all([
-      fetchAllIraqUserIds(headers, force),
-      fetchAllIraqMus(headers, force),
-      readLocalPlayerIds(),
+    const [allRoster, countryMusList, localIds] = await Promise.all([
+      fetchAllCountryUserIds(target.id, headers, force),
+      fetchAllCountryMus(target.id, headers, force),
+      target.id === IRAQ_ID ? readLocalPlayerIds() : Promise.resolve([]),
     ]);
 
     const muMap = new Map<string, AnyObj>();
-    for (const m of iraqMusList) muMap.set(m._id, m);
+    for (const m of countryMusList) muMap.set(m._id, m);
 
-    // Build complete ID pool (all Iraqi citizens + all members of Iraqi MUs + baseline local IDs to detect leavers)
     const playerIdSet = new Set<string>();
     for (const u of allRoster) if (u?._id) playerIdSet.add(u._id);
-    for (const m of iraqMusList) {
+    for (const m of countryMusList) {
       for (const mid of Array.isArray(m.members) ? m.members : []) {
         if (typeof mid === "string" && /^[a-f0-9]{24}$/i.test(mid)) playerIdSet.add(mid);
       }
@@ -271,13 +272,12 @@ export async function GET(req: NextRequest) {
     }
     for (const id of localIds) playerIdSet.add(id);
 
-    // 2. Batch-fetch FULL user objects (skills, buffs, HP, hunger, MU, wealth) — 50 per HTTP request!
     const fullUserMap = await fetchFullUsersBatched([...playerIdSet], headers, force);
 
     const localIdSet = new Set(localIds);
-    const iraqUsers = [...fullUserMap.values()].filter((u) => u && u.country === IRAQ_ID);
+    const countryUsers = [...fullUserMap.values()].filter((u) => u && u.country === target.id);
     const departedRaw = [...fullUserMap.values()].filter(
-      (u) => u && localIdSet.has(u._id) && Boolean(u.country) && u.country !== IRAQ_ID,
+      (u) => u && localIdSet.has(u._id) && Boolean(u.country) && u.country !== target.id,
     );
 
     let countryMap = cacheGet<Map<string, AnyObj>>("meta:countries:map");
@@ -308,8 +308,8 @@ export async function GET(req: NextRequest) {
       })
       .sort((a, b) => b.weeklyDmg - a.weeklyDmg);
 
-    // 3. Batch-fetch any foreign/shared MUs that Iraqi players belong to (so names & avatars resolve)
-    const missingMuIds = [...new Set(iraqUsers.map((u) => u.mu).filter((id): id is string => typeof id === "string" && !muMap.has(id)))];
+    // 3. Batch-fetch any foreign/shared MUs that players belong to (so names & avatars resolve)
+    const missingMuIds = [...new Set(countryUsers.map((u) => u.mu).filter((id): id is string => typeof id === "string" && !muMap.has(id)))];
     if (missingMuIds.length) {
       const fetchedMissing = await trpcBatch(
         "mu.getById",
@@ -325,8 +325,8 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 4. Fetch equipment for top active fighters (increased cap to 160, cached 6 min)
-    const activeTop = [...iraqUsers]
+    // 4. Fetch equipment for top active fighters
+    const activeTop = [...countryUsers]
       .sort((a, b) => Number(b?.rankings?.weeklyUserDamages?.value ?? 0) - Number(a?.rankings?.weeklyUserDamages?.value ?? 0))
       .slice(0, key ? 160 : 80);
     const eqMap = new Map<string, AnyObj>();
@@ -344,7 +344,7 @@ export async function GET(req: NextRequest) {
       }
     });
 
-    // 5. Fetch lite profiles for any MU members not already in fullUserMap (so EVERY MU shows ALL members!)
+    // 5. Fetch lite profiles for any MU members not already in fullUserMap
     const missingMemberIds: string[] = [];
     for (const m of muMap.values()) {
       for (const mid of Array.isArray(m.members) ? m.members : []) {
@@ -354,11 +354,11 @@ export async function GET(req: NextRequest) {
     }
     const extraLiteMap = missingMemberIds.length ? await fetchLiteUsersBatched(missingMemberIds, headers, force) : new Map<string, AnyObj>();
 
-    const players = iraqUsers
+    const players = countryUsers
       .map((u) => normalizePlayer(u, eqMap.get(u._id)))
       .sort((a, b) => b.weeklyDmg - a.weeklyDmg);
 
-    if (players.length === 0) {
+    if (players.length === 0 && allRoster.length > 0) {
       return Response.json(
         { error: "تم تجاوز حد طلبات WarEra مؤقتاً (429) — انتظر ثوانٍ ثم اضغط تحديث." },
         { status: 429 },
@@ -370,9 +370,9 @@ export async function GET(req: NextRequest) {
     for (const [id, m] of muMap.entries()) muNameMap.set(id, m.name || "وحدة عسكرية");
     for (const p of players) p.muName = p.muId ? muNameMap.get(p.muId) || "وحدة غير معروفة" : null;
 
-    // 6. Run Round-Robin MU Recommendation Algorithm on ALL unrecruited Iraqi players (capacity 25, sorted by level desc)
+    // 6. Run Round-Robin MU Recommendation Algorithm on ALL unrecruited players
     const unrecruitedAll = players.filter((p) => !p.muId);
-    const muAlloc = computeMuRecommendations(iraqMusList, unrecruitedAll);
+    const muAlloc = computeMuRecommendations(countryMusList, unrecruitedAll, target.id);
     for (const p of unrecruitedAll) {
       const rec = muAlloc.assignments.get(p._id);
       if (rec) {
@@ -507,7 +507,7 @@ export async function GET(req: NextRequest) {
 
     // Build ALL Iraqi MUs + shared MUs with ALL members (no 35 cap!) and REAL damage & avatars
     const mus = [...muMap.values()]
-      .filter((m) => m.country === IRAQ_ID || (m.members?.length || 0) > 0)
+      .filter((m) => m.country === target.id || (m.members?.length || 0) > 0)
       .map((m) => {
         const memberIds: string[] = Array.isArray(m.members) ? m.members : [];
         const membersList = memberIds.map((id) => {
@@ -534,7 +534,7 @@ export async function GET(req: NextRequest) {
               weeklyDmg: Number(lite?.rankings?.weeklyUserDamages?.value ?? 0),
               totalDmg: Number(lite?.stats?.damagesCount ?? lite?.rankings?.userDamages?.value ?? 0),
               liteOnly: true,
-              foreignMember: lite.country && lite.country !== IRAQ_ID,
+              foreignMember: lite.country && lite.country !== target.id,
             };
           }
           return {
@@ -570,7 +570,7 @@ export async function GET(req: NextRequest) {
           _id: m._id,
           name: m.name || "وحدة عسكرية",
           avatarUrl: m.avatarUrl || null,
-          isIraqMu: m.country === IRAQ_ID,
+          isIraqMu: m.country === target.id,
           level: Number(m?.leveling?.level ?? 1),
           weeklyDamages,
           totalDamages,
@@ -706,6 +706,9 @@ export async function GET(req: NextRequest) {
 
     const payload = {
       fetchedAt,
+      countryId: target.id,
+      countryCode: target.code,
+      countryNameAr: target.nameAr,
       source: "api2.warera.io/trpc",
       sampleMode: "full",
       readiness: {
@@ -747,12 +750,12 @@ export async function GET(req: NextRequest) {
       players,
     };
 
-    cacheSet(CACHE_KEY, payload, CACHE_TTL_MS);
+    cacheSet(cacheKey, payload, CACHE_TTL_MS);
 
     // Record live pill coverage & readiness metrics for 7/30-day SpyWarEra evolution curves
-    const iraqMeta = cacheGet<AnyObj[]>("meta:countries")?.find((c) => c?._id === IRAQ_ID || c?.code === "iq");
+    const countryMeta = cacheGet<AnyObj[]>("meta:countries")?.find((c) => c?._id === target.id || c?.code === target.code);
     const todayIso = new Date().toISOString().slice(0, 10);
-    await upsertDailyMetric(IRAQ_ID, {
+    await upsertDailyMetric(target.id, {
       date: todayIso,
       pillsBuffed: buffed,
       pillsNoPill: noPill,
@@ -760,13 +763,13 @@ export async function GET(req: NextRequest) {
       pillsCoveragePct: total ? Math.round((buffed / total) * 1000) / 10 : 0,
       readyToFight,
       totalPlayers: total,
-      treasuryMoney: Math.round(Number(iraqMeta?.money ?? 0) * 100) / 100,
-      dailyIncome: Math.round(Number(iraqMeta?.income?.total ?? 0) * 100) / 100,
-      population: Number(iraqMeta?.currentPopulation ?? allRoster.length ?? 0),
-      activePop: Number(iraqMeta?.rankings?.countryActivePopulation?.value ?? activeNow),
-      development: Math.round(Number(iraqMeta?.currentDevelopment ?? 0) * 100) / 100,
-      regionsCount: Number(cacheGet<Record<string, AnyObj>>("meta:regions") ? Object.values(cacheGet<Record<string, AnyObj>>("meta:regions") || {}).filter((r) => r?.country === IRAQ_ID).length : 0),
-      weeklyDmg: Number(iraqMeta?.rankings?.weeklyCountryDamages?.value ?? spywarera?.fighterReadiness?.totalWeeklyDmgAll ?? 0),
+      treasuryMoney: Math.round(Number(countryMeta?.money ?? 0) * 100) / 100,
+      dailyIncome: Math.round(Number(countryMeta?.income?.total ?? 0) * 100) / 100,
+      population: Number(countryMeta?.currentPopulation ?? allRoster.length ?? 0),
+      activePop: Number(countryMeta?.rankings?.countryActivePopulation?.value ?? activeNow),
+      development: Math.round(Number(countryMeta?.currentDevelopment ?? 0) * 100) / 100,
+      regionsCount: Number(cacheGet<Record<string, AnyObj>>("meta:regions") ? Object.values(cacheGet<Record<string, AnyObj>>("meta:regions") || {}).filter((r) => r?.country === target.id).length : 0),
+      weeklyDmg: Number(countryMeta?.rankings?.weeklyCountryDamages?.value ?? spywarera?.fighterReadiness?.totalWeeklyDmgAll ?? 0),
       oilPerDay: 0,
       oilStock: 0,
       paperStock: 0,

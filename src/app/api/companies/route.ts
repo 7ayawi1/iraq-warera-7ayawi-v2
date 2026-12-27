@@ -10,10 +10,11 @@ import {
   upstreamHeaders,
 } from "@/lib/warera";
 
+import { resolveManagedCountry } from "@/lib/countries";
+
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const IRAQ_ID = (process.env.IRAQ_COUNTRY_ID || "683ddd2c24b5a2e114af15c3").trim();
 const COMPANY_PROC = (process.env.WARERA_COMPANY_PROC || "company.getCompanies").trim();
 const TTL_MS = 5 * 60 * 1000;
 const MAX_OWNERS_SCAN = 200;
@@ -58,8 +59,12 @@ async function fetchWorldMaps(headers: Record<string, string>) {
   return out;
 }
 
-async function fetchIraqCitizenIds(headers: Record<string, string>, maxOwners: number): Promise<string[]> {
-  const cached = cacheGet<AnyObj[]>("iq:roster:ids");
+async function fetchCountryCitizenIds(
+  countryId: string,
+  headers: Record<string, string>,
+  maxOwners: number,
+): Promise<string[]> {
+  const cached = cacheGet<AnyObj[]>(`roster:all:${countryId}:v2`);
   if (cached?.length) {
     return cached
       .map((u) => (typeof u === "string" ? u : u?._id || u?.id))
@@ -69,7 +74,7 @@ async function fetchIraqCitizenIds(headers: Record<string, string>, maxOwners: n
   const ids: string[] = [];
   let cursor: string | undefined;
   for (let p = 0; p < 20 && ids.length < maxOwners; p++) {
-    const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
+    const inp: AnyObj = { countryId, limit: 100 };
     if (cursor) inp.cursor = cursor;
     const url = `${WARERA_TRPC}/user.getUsersByCountry?input=${encodeURIComponent(JSON.stringify(inp))}`;
     try {
@@ -111,7 +116,7 @@ async function fetchOwnerCompanyIds(ownerId: string, headers: Record<string, str
   }
 }
 
-async function scanCompanies(owners: string[], headers: Record<string, string>) {
+async function scanCompanies(owners: string[], headers: Record<string, string>, targetCountryId: string) {
   const [{ regions, countries }, companyIdLists] = await Promise.all([
     fetchWorldMaps(headers),
     mapLimit(owners, CONCURRENCY, (uid) => fetchOwnerCompanyIds(uid, headers)),
@@ -173,7 +178,7 @@ async function scanCompanies(owners: string[], headers: Record<string, string>) 
     const reg = c.region ? regions[c.region] : null;
     const countryId = reg?.country || null;
     const country = countryId ? countries[countryId] : null;
-    const isInside = countryId === IRAQ_ID;
+    const isInside = countryId === targetCountryId;
     const upgrades = c.activeUpgradeLevels || {};
     return {
       companyId: c._id,
@@ -251,7 +256,8 @@ async function scanCompanies(owners: string[], headers: Record<string, string>) 
     byCountry: Object.values(byCountryMap).sort((a, b) => b.count - a.count).slice(0, 20),
     topCompanies: [...all].sort((a, b) => b.estimatedValue - a.estimatedValue).slice(0, 40),
     topProduction: [...all].sort((a, b) => b.production - a.production).slice(0, 30),
-    iraqId: IRAQ_ID,
+    iraqId: targetCountryId,
+    countryId: targetCountryId,
     proc: COMPANY_PROC,
     fetchedAt: Date.now(),
   };
@@ -259,25 +265,28 @@ async function scanCompanies(owners: string[], headers: Record<string, string>) 
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
   const maxOwners = Math.max(10, Math.min(Number(sp.get("limit") || 120) || 120, MAX_OWNERS_SCAN));
   const forceRefresh = sp.get("refresh") === "1";
-  const cacheKey = `p4:companies:iraq:${maxOwners}`;
+  const cacheKey = `p4:companies:${target.id}:${maxOwners}`;
   if (!forceRefresh) {
     const cached = cacheGet<AnyObj>(cacheKey);
     if (cached) return Response.json({ ...cached, cacheStatus: "HIT" }, { headers: { "Cache-Control": "public, max-age=120" } });
   }
 
   const headers = upstreamHeaders(pickKey(req));
-  const owners = await fetchIraqCitizenIds(headers, maxOwners);
+  const owners = await fetchCountryCitizenIds(target.id, headers, maxOwners);
   if (!owners.length) {
-    return Response.json({ error: "تعذّر جلب قائمة المواطنين العراقيين." }, { status: 502 });
+    return Response.json({ error: `تعذّر جلب قائمة مواطني ${target.nameAr}.` }, { status: 502 });
   }
-  const payload = await scanCompanies(owners, headers);
+  const payload = await scanCompanies(owners, headers, target.id);
   cacheSet(cacheKey, payload, TTL_MS);
-  return Response.json({ ...payload, cacheStatus: "LIVE" }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ ...payload, countryNameAr: target.nameAr, cacheStatus: "LIVE" }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
   let owners: string[] = [];
   try {
     const body = await req.json();
@@ -294,6 +303,6 @@ export async function POST(req: NextRequest) {
   }
 
   const headers = upstreamHeaders(pickKey(req));
-  const payload = await scanCompanies(owners, headers);
+  const payload = await scanCompanies(owners, headers, target.id);
   return Response.json(payload, { headers: { "Cache-Control": "no-store" } });
 }

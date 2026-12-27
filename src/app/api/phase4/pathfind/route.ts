@@ -1,9 +1,8 @@
 import { NextRequest } from "next/server";
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, pickKey, upstreamHeaders } from "@/lib/warera";
+import { resolveManagedCountry } from "@/lib/countries";
 
 export const dynamic = "force-dynamic";
-
-const IRAQ_ID = (process.env.IRAQ_COUNTRY_ID || "683ddd2c24b5a2e114af15c3").trim();
 
 const STRAT_META: Record<string, { labelAr: string; icon: string }> = {
   uranium: { labelAr: "يورانيوم", icon: "☢️" },
@@ -17,15 +16,16 @@ const STRAT_META: Record<string, { labelAr: string; icon: string }> = {
 
 type AnyObj = Record<string, any>;
 
-/** NAP-aware shortest-path BFS across all 742 regions, routing AROUND avoided country codes. */
+/** NAP-aware shortest-path BFS across all regions, starting from selected managed country. */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
   const avoidRaw = sp.get("avoid") || "";
   const avoidCodes = new Set(
     avoidRaw
       .split(",")
       .map((s) => s.trim().toLowerCase())
-      .filter((s) => /^[a-z]{2,3}$/.test(s) && s !== "iq"),
+      .filter((s) => /^[a-z]{2,3}$/.test(s) && s !== target.code),
   );
   const resourceFilter = (sp.get("resource") || "all").trim();
 
@@ -49,16 +49,15 @@ export async function GET(req: NextRequest) {
   }
 
   const { regions, countries } = graph;
-  const iraqRegs = Object.values(regions).filter((r) => r?.country === IRAQ_ID);
-  const ownedIds = new Set(iraqRegs.map((r) => r._id));
+  const ownRegs = Object.values(regions).filter((r) => r?.country === target.id);
+  const ownedIds = new Set(ownRegs.map((r) => r._id));
 
   const codeOf = (r: AnyObj) => String(countries[r?.country]?.code || r?.countryCode || "").toLowerCase();
 
-  // BFS multi-source from all Iraqi regions while skipping NAP-avoided countries
   const dist = new Map<string, number>();
   const prev = new Map<string, string | null>();
   const queue: string[] = [];
-  for (const r of iraqRegs) {
+  for (const r of ownRegs) {
     dist.set(r._id, 0);
     prev.set(r._id, null);
     queue.push(r._id);
@@ -105,7 +104,7 @@ export async function GET(req: NextRequest) {
         countryCode: String(c?.code || node?.countryCode || "").toLowerCase(),
         countryName: c?.name || "—",
         bunkerLevel: Number(node?.activeUpgradeLevels?.bunker ?? node?.upgradesV2?.upgrades?.bunker?.level ?? 0),
-        relation: node?.country === IRAQ_ID ? "iraq" : "neutral",
+        relation: node?.country === target.id ? "iraq" : "neutral",
       };
     });
     const owner = r?.country ? countries[r.country] : null;
@@ -125,6 +124,7 @@ export async function GET(req: NextRequest) {
 
   targets.sort((a, b) => a.hops - b.hops || a.totalBunkers - b.totalBunkers);
   return Response.json({
+    countryId: target.id,
     avoid: [...avoidCodes],
     count: targets.length,
     targets: targets.slice(0, 20),

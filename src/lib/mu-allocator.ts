@@ -1,6 +1,7 @@
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, trpcBatch } from "@/lib/warera";
+import { IRAQ_ID } from "@/lib/countries";
 
-export const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
+export { IRAQ_ID };
 export const MU_CAPACITY = 25;
 
 type AnyObj = Record<string, any>;
@@ -25,9 +26,13 @@ export async function trpcGetFast(proc: string, inp: unknown, headers: Record<st
   return null;
 }
 
-/** Fetches ALL Iraqi citizen stubs by walking every page of user.getUsersByCountry (no cap). */
-export async function fetchAllIraqUserIds(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
-  const ck = "iq:roster:all:v2";
+/** Fetches ALL citizen stubs for any managed country by walking user.getUsersByCountry (no cap). */
+export async function fetchAllCountryUserIds(
+  countryId: string,
+  headers: Record<string, string>,
+  force = false,
+): Promise<AnyObj[]> {
+  const ck = `roster:all:${countryId}:v2`;
   if (!force) {
     const cached = cacheGet<AnyObj[]>(ck);
     if (cached) return cached;
@@ -36,7 +41,7 @@ export async function fetchAllIraqUserIds(headers: Record<string, string>, force
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page++) {
-    const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
+    const inp: AnyObj = { countryId, limit: 100 };
     if (cursor) inp.cursor = cursor;
     const data = await trpcGetFast("user.getUsersByCountry", inp, headers, 12000);
     const items: AnyObj[] = Array.isArray(data?.items) ? data.items : [];
@@ -53,14 +58,18 @@ export async function fetchAllIraqUserIds(headers: Record<string, string>, force
   return all;
 }
 
-/** Fetches ALL Iraqi Military Units (no 35 cap) by walking mu.getManyPaginated. */
-export async function fetchAllIraqMus(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
-  const ck = "iq:mus:all:v2";
+export async function fetchAllIraqUserIds(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
+  return fetchAllCountryUserIds(IRAQ_ID, headers, force);
+}
+
+/** Fetches and caches ALL WarEra Military Units once so switching countries is instant. */
+export async function fetchAllGlobalMus(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
+  const ck = "mus:global:all:v2";
   if (!force) {
     const cached = cacheGet<AnyObj[]>(ck);
     if (cached) return cached;
   }
-  const iqMus: AnyObj[] = [];
+  const allMus: AnyObj[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 60; page++) {
@@ -70,24 +79,39 @@ export async function fetchAllIraqMus(headers: Record<string, string>, force = f
     const items: AnyObj[] = Array.isArray(data?.items) ? data.items : [];
     if (!items.length) break;
     for (const m of items) {
-      if (m?._id && m.country === IRAQ_ID && !seen.has(m._id)) {
+      if (m?._id && !seen.has(m._id)) {
         seen.add(m._id);
-        iqMus.push(m);
+        allMus.push(m);
       }
     }
     cursor = data?.nextCursor;
     if (!cursor || items.length < 100) break;
   }
-  if (iqMus.length) cacheSet(ck, iqMus, 8 * 60 * 1000);
-  return iqMus;
+  if (allMus.length) cacheSet(ck, allMus, 8 * 60 * 1000);
+  return allMus;
 }
 
-/** Fetches ALL donation records for Iraq (no 40 or 600 cap). */
-export async function fetchAllIraqDonations(
+/** Fetches ALL Military Units belonging to a specific country. */
+export async function fetchAllCountryMus(
+  countryId: string,
+  headers: Record<string, string>,
+  force = false,
+): Promise<AnyObj[]> {
+  const globalMus = await fetchAllGlobalMus(headers, force);
+  return globalMus.filter((m) => m && m.country === countryId);
+}
+
+export async function fetchAllIraqMus(headers: Record<string, string>, force = false): Promise<AnyObj[]> {
+  return fetchAllCountryMus(IRAQ_ID, headers, force);
+}
+
+/** Fetches ALL donation records for any managed country (no 40 or 600 cap). */
+export async function fetchAllCountryDonations(
+  countryId: string,
   headers: Record<string, string>,
   force = false,
 ): Promise<{ items: AnyObj[]; pagesScanned: number; exhausted: boolean }> {
-  const ck = "iq:donations:all:v2";
+  const ck = `donations:all:${countryId}:v2`;
   if (!force) {
     const cached = cacheGet<{ items: AnyObj[]; pagesScanned: number; exhausted: boolean }>(ck);
     if (cached) return cached;
@@ -95,8 +119,8 @@ export async function fetchAllIraqDonations(
   const items: AnyObj[] = [];
   let cursor: string | undefined;
   let pagesScanned = 0;
-  for (let page = 0; page < 100; page++) {
-    const inp: AnyObj = { countryId: IRAQ_ID, limit: 100 };
+  for (let page = 0; page < 80; page++) {
+    const inp: AnyObj = { countryId, limit: 100 };
     if (cursor) inp.cursor = cursor;
     const resp = await trpcGetFast("donation.getManyPaginated", inp, headers, 12000);
     const batch: AnyObj[] = Array.isArray(resp?.items) ? resp.items : [];
@@ -112,6 +136,13 @@ export async function fetchAllIraqDonations(
   const out = { items, pagesScanned, exhausted: !cursor };
   if (items.length) cacheSet(ck, out, 6 * 60 * 1000);
   return out;
+}
+
+export async function fetchAllIraqDonations(
+  headers: Record<string, string>,
+  force = false,
+): Promise<{ items: AnyObj[]; pagesScanned: number; exhausted: boolean }> {
+  return fetchAllCountryDonations(IRAQ_ID, headers, force);
 }
 
 /** Batch-fetches full user objects via user.getUserById (50 per HTTP request!) with cache reuse. */
@@ -237,18 +268,19 @@ export interface MuAllocationResult {
 
 /**
  * Round-robin MU recommendation algorithm:
- * - Each Iraqi MU fills at MU_CAPACITY (25 members).
+ * - Each country MU fills at MU_CAPACITY (25 members).
  * - Unrecruited players are sorted by LEVEL descending (highest level first), tie-break weeklyDmg desc.
  * - Each player is assigned to a DIFFERENT open MU (round-robin across open MUs) until all MUs reach 25/25.
  * - Once all open slots are exhausted, remaining lower-level players receive NO MU recommendation.
  */
 export function computeMuRecommendations(
-  iraqMus: AnyObj[],
+  countryMus: AnyObj[],
   unrecruitedPlayers: Array<{ _id: string; level: number; weeklyDmg?: number; totalDmg?: number }>,
+  countryId: string = IRAQ_ID,
 ): MuAllocationResult {
-  const onlyIraq = iraqMus.filter((m) => m && (m.country === IRAQ_ID || m.isIraqMu));
+  const onlyCountry = countryMus.filter((m) => m && (m.country === countryId || m.isIraqMu));
 
-  const slots = onlyIraq
+  const slots = onlyCountry
     .map((m) => {
       const memberCount = Array.isArray(m.members) ? m.members.length : Number(m.memberCount ?? 0);
       const openSlots = Math.max(0, MU_CAPACITY - memberCount);
@@ -321,9 +353,9 @@ export function computeMuRecommendations(
     assignments,
     summary: {
       capacityPerMu: MU_CAPACITY,
-      totalIraqMus: onlyIraq.length,
+      totalIraqMus: onlyCountry.length,
       openMusCount: openUnits.length,
-      fullMusCount: onlyIraq.length - openUnits.length,
+      fullMusCount: onlyCountry.length - openUnits.length,
       totalOpenSlots,
       unrecruitedTotal: sortedPlayers.length,
       assignedCount,

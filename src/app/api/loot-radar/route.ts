@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
+import { resolveManagedCountry } from "@/lib/countries";
 import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
 const CACHE_TTL_MS = 2 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -104,9 +104,13 @@ function summarizeSideRanking(
 }
 
 export async function GET(req: NextRequest) {
+  const target = resolveManagedCountry(
+    req.nextUrl.searchParams.get("country") || req.nextUrl.searchParams.get("countryId"),
+  );
+  const targetId = target.id;
   const userId = (req.nextUrl.searchParams.get("userId") || "").trim();
   const force = req.nextUrl.searchParams.get("refresh") === "1";
-  const cacheKey = `iraq:phase1:loot-radar:v3:${userId || "anon"}`;
+  const cacheKey = `iraq:phase1:loot-radar:${targetId}:v4:${userId || "anon"}`;
 
   if (!force) {
     const cached = cacheGet<AnyObj>(cacheKey);
@@ -167,7 +171,7 @@ export async function GET(req: NextRequest) {
 
     const cById = new Map<string, AnyObj>();
     for (const c of Array.isArray(countries) ? countries : []) cById.set(c._id, c);
-    const iraq = cById.get(IRAQ_ID);
+    const iraq = cById.get(targetId);
     const pastaMemberIds = new Set<string>();
     const pasta = (alliancesResp?.items || []).find((a: AnyObj) => a._id === iraq?.allianceId);
     for (const m of pasta?.memberCountries || []) if (m?.country) pastaMemberIds.add(m.country);
@@ -177,7 +181,7 @@ export async function GET(req: NextRequest) {
       .map((b) => {
         const atkId = b?.attacker?.country;
         const defId = b?.defender?.country;
-        const isIraq = atkId === IRAQ_ID || defId === IRAQ_ID;
+        const isIraq = atkId === targetId || defId === targetId;
         const isPasta = pastaMemberIds.has(atkId) || pastaMemberIds.has(defId);
         const atkPool = Number(b?.attacker?.moneyPool || 0);
         const defPool = Number(b?.defender?.moneyPool || 0);
@@ -248,7 +252,7 @@ export async function GET(req: NextRequest) {
           bountyEffectiveAt: b?.attacker?.bountyEffectiveAt || null,
           countryOrdersCount: atkCountryOrders.length,
           muOrdersCount: atkMuOrders.length,
-          hasIraqOrder: atkCountryOrders.includes(IRAQ_ID),
+          hasIraqOrder: atkCountryOrders.includes(targetId),
           loot: atkSummary,
         },
         defender: {
@@ -266,7 +270,7 @@ export async function GET(req: NextRequest) {
           bountyEffectiveAt: b?.defender?.bountyEffectiveAt || null,
           countryOrdersCount: defCountryOrders.length,
           muOrdersCount: defMuOrders.length,
-          hasIraqOrder: defCountryOrders.includes(IRAQ_ID),
+          hasIraqOrder: defCountryOrders.includes(targetId),
           loot: defSummary,
         },
       };
@@ -289,6 +293,7 @@ export async function GET(req: NextRequest) {
     const payload = {
       fetchedAt,
       source: "api2.warera.io/trpc",
+      country: target,
       sampleMode: hasKey ? "full" : "lite",
       userId: userId || null,
       prices,

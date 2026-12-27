@@ -10,7 +10,7 @@ import {
   upstreamHeaders,
   verifyLeaderToken,
 } from "@/lib/warera";
-import { IRAQ_ID } from "@/lib/mu-allocator";
+import { resolveManagedCountry } from "@/lib/countries";
 import {
   DEFAULT_THRESHOLDS,
   DiscordAlertThresholds,
@@ -46,11 +46,13 @@ function sanitizeThresholds(raw: AnyObj | undefined, base: DiscordAlertThreshold
 }
 
 export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(sp.get("country") || sp.get("countryId"));
   const headers = upstreamHeaders(pickKey(req));
   try {
     const [cfg, snap] = await Promise.all([
-      getDiscordConfigState(IRAQ_ID),
-      gatherLiveIraqAlertSnapshot(headers, false).catch(() => null),
+      getDiscordConfigState(target.id),
+      gatherLiveIraqAlertSnapshot(headers, false, target.id).catch(() => null),
     ]);
 
     const mp = snap?.metricPoint;
@@ -62,6 +64,9 @@ export async function GET(req: NextRequest) {
     return Response.json(
       {
         ok: true,
+        countryId: target.id,
+        countryCode: target.code,
+        countryNameAr: target.nameAr,
         webhookConfigured: cfg.webhookConfigured,
         webhookSource: cfg.webhookSource,
         webhookMasked: cfg.webhookMasked,
@@ -111,7 +116,10 @@ export async function PUT(req: NextRequest) {
     return Response.json({ error: "صيغة JSON غير صالحة" }, { status: 400 });
   }
 
-  const cur = await getDiscordConfigState(IRAQ_ID);
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(body?.country || body?.countryId || sp.get("country") || sp.get("countryId"));
+
+  const cur = await getDiscordConfigState(target.id);
   const nextSettings = sanitizeThresholds(body?.settings, cur.settings || DEFAULT_THRESHOLDS);
 
   let nextDbWebhook: string | undefined = undefined;
@@ -140,7 +148,7 @@ export async function PUT(req: NextRequest) {
       if (nextDbWebhook !== undefined) {
         await db.execute(sql`
           INSERT INTO discord_alert_state (country_id, webhook_url, settings, updated_at)
-          VALUES (${IRAQ_ID}, ${nextDbWebhook || null}, ${JSON.stringify(nextSettings)}::jsonb, NOW())
+          VALUES (${target.id}, ${nextDbWebhook || null}, ${JSON.stringify(nextSettings)}::jsonb, NOW())
           ON CONFLICT (country_id) DO UPDATE SET
             webhook_url = EXCLUDED.webhook_url,
             settings = EXCLUDED.settings,
@@ -149,7 +157,7 @@ export async function PUT(req: NextRequest) {
       } else {
         await db.execute(sql`
           INSERT INTO discord_alert_state (country_id, settings, updated_at)
-          VALUES (${IRAQ_ID}, ${JSON.stringify(nextSettings)}::jsonb, NOW())
+          VALUES (${target.id}, ${JSON.stringify(nextSettings)}::jsonb, NOW())
           ON CONFLICT (country_id) DO UPDATE SET
             settings = EXCLUDED.settings,
             updated_at = NOW()
@@ -162,9 +170,9 @@ export async function PUT(req: NextRequest) {
       );
     }
   } else {
-    const memCfg = cacheGet<AnyObj>(`discord:cfg:${IRAQ_ID}`) || {};
+    const memCfg = cacheGet<AnyObj>(`discord:cfg:${target.id}`) || {};
     cacheSet(
-      `discord:cfg:${IRAQ_ID}`,
+      `discord:cfg:${target.id}`,
       {
         ...memCfg,
         webhookUrl: nextDbWebhook !== undefined ? nextDbWebhook : (memCfg.webhookUrl || ""),
@@ -174,14 +182,15 @@ export async function PUT(req: NextRequest) {
     );
   }
 
-  const fresh = await getDiscordConfigState(IRAQ_ID);
+  const fresh = await getDiscordConfigState(target.id);
   return Response.json({
     ok: true,
+    countryId: target.id,
     webhookConfigured: fresh.webhookConfigured,
     webhookSource: fresh.webhookSource,
     webhookMasked: fresh.webhookMasked,
     settings: fresh.settings,
-    message: "تم حفظ إعدادات تنبيهات ديسكورد بنجاح ✓",
+    message: `تم حفظ إعدادات تنبيهات ديسكورد لـ ${target.nameAr} بنجاح ✓`,
   });
 }
 
@@ -192,6 +201,9 @@ export async function POST(req: NextRequest) {
   } catch {
     body = {};
   }
+
+  const sp = req.nextUrl.searchParams;
+  const target = resolveManagedCountry(body?.country || body?.countryId || sp.get("country") || sp.get("countryId"));
 
   const action = String(body?.action || "run");
   const leader = verifyLeaderToken(extractLeaderToken(req));
@@ -211,7 +223,7 @@ export async function POST(req: NextRequest) {
   const headers = upstreamHeaders(pickKey(req));
 
   if (action === "test") {
-    const cfg = await getDiscordConfigState(IRAQ_ID);
+    const cfg = await getDiscordConfigState(target.id);
     let targetUrl = cfg.effectiveWebhook;
     if (typeof body?.webhookUrl === "string" && body.webhookUrl.trim()) {
       const validated = validateDiscordWebhookUrl(body.webhookUrl.trim());
@@ -231,12 +243,12 @@ export async function POST(req: NextRequest) {
     }
 
     const res = await sendDiscordWebhookPayload(targetUrl, {
-      username: "غرفة عمليات العراق — WarEra",
+      username: `غرفة عمليات ${target.nameAr} — WarEra`,
       embeds: [
         {
-          title: "✅ تم ربط تنبيهات موقع العراق مع ديسكورد بنجاح!",
+          title: `✅ تم ربط تنبيهات ${target.nameAr} مع ديسكورد بنجاح!`,
           color: 0x10b981,
-          description: `رسالة اختبارية آمنة من لوحة القيادة (${leader?.username || "7ayawi"}).\nسيتم إرسال التنبيهات التلقائية عند:\n• 💊 نزول تغطية الحبوب عن **${cfg.settings.minPillCoveragePct}%**\n• ⚔️ فتح معركة عراقية جديدة\n• 🛢️ هبوط مخزون النفط عن **${cfg.settings.minOilDays} أيام**\n• ✈️ رصد تحركات أو مغادرات مواطنين`,
+          description: `رسالة اختبارية آمنة من لوحة القيادة (${leader?.username || "7ayawi"}).\nسيتم إرسال التنبيهات التلقائية لـ **${target.nameAr}** (${target.shortRole}) عند:\n• 💊 نزول تغطية الحبوب عن **${cfg.settings.minPillCoveragePct}%**\n• ⚔️ فتح معركة جديدة\n• 🛢️ هبوط مخزون النفط عن **${cfg.settings.minOilDays} أيام**\n• ✈️ رصد تحركات أو مغادرات مواطنين`,
           footer: { text: `الرابط المقنّع: ${maskWebhookUrl(targetUrl)} · موقع العراق (7ayawi)` },
           timestamp: new Date().toISOString(),
         },
@@ -246,11 +258,12 @@ export async function POST(req: NextRequest) {
     if (!res.ok) {
       return Response.json({ error: res.error || "فشل إرسال رسالة الاختبار" }, { status: 502 });
     }
-    return Response.json({ ok: true, message: "تم إرسال رسالة التجربة إلى ديسكورد بنجاح ✓" });
+    return Response.json({ ok: true, message: `تم إرسال رسالة التجربة لـ ${target.nameAr} إلى ديسكورد بنجاح ✓` });
   }
 
   const forceSummary = Boolean(body?.forceSummary);
   const result = await evaluateAndDispatchAlerts({
+    countryId: target.id,
     reqHeaders: headers,
     forceSummary,
     sendNewOnly: !forceSummary,
