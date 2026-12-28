@@ -1171,3 +1171,163 @@ html.light .figure-stat {
   .figure-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .figure-card { padding: 16px; }
 }
+
+/* Visitor Stats Strip & Modal */
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+.visits-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 18px;
+  margin-bottom: 24px;
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+.visits-strip-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.visits-strip-title strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text);
+}
+.visits-strip-title span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.visits-strip-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(96px, auto));
+  gap: 18px;
+  align-items: center;
+}
+.visits-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-right: 1px solid var(--border-subtle);
+  padding-right: 14px;
+}
+.visits-metric:first-child {
+  border-right: none;
+  padding-right: 0;
+}
+.visits-metric span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.visits-metric strong {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: var(--text);
+}
+.visits-details-btn {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.visits-details-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.footer-visits-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.footer-visits-btn:hover { color: var(--gold-bright); }
+.footer-visits-btn strong { color: var(--text); font-weight: 700; }
+
+.visits-modal-card { max-width: 540px; }
+.visits-modal-head { margin-bottom: 14px; }
+.visits-modal-head h2 { font-size: 1.15rem; font-weight: 900; margin-bottom: 4px; }
+.visits-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.visits-sum-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+}
+.visits-sum-box span {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.visits-sum-box strong {
+  display: block;
+  margin-top: 2px;
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.visits-table-wrap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.visits-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.visits-table th,
+.visits-table td {
+  padding: 9px 12px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.visits-table th {
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.visits-table tbody tr:last-child td { border-bottom: none; }
+.visits-table td.mono { font-variant-numeric: tabular-nums; font-weight: 700; }
+
+@media (max-width: 720px) {
+  .visits-strip-metrics {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .visits-metric {
+    border-right: none;
+    padding-right: 0;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .visits-details-btn { width: 100%; }
+}
+

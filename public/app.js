@@ -36,6 +36,7 @@
     featuredFigures: null,
     featuredLoading: false,
     featuredErr: "",
+    visits: null,
   };
 
   function getActiveCountry() {
@@ -125,6 +126,112 @@
     el.classList.remove("hidden");
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+  }
+
+  function updateFooterVisits() {
+    const v = state.visits;
+    const btn = document.getElementById("open-visits-modal");
+    if (!btn || !v) return;
+    const tot = document.getElementById("fv-total");
+    const uniq = document.getElementById("fv-unique");
+    const tod = document.getElementById("fv-today");
+    if (tot) tot.textContent = fmt(v.totalVisits);
+    if (uniq) uniq.textContent = fmt(v.uniqueVisitors);
+    if (tod) tod.textContent = fmt(v.todayVisits);
+    btn.classList.remove("hidden");
+  }
+
+  function renderVisitsStrip() {
+    const v = state.visits;
+    const total = v ? fmt(v.totalVisits) : "—";
+    const unique = v ? fmt(v.uniqueVisitors) : "—";
+    const today = v ? fmt(v.todayVisits) : "—";
+    const active = v ? fmt(v.activeNow) : "—";
+    return `
+      <section class="visits-strip" aria-label="زوار الموقع">
+        <div class="visits-strip-title">
+          <strong>زوار الموقع</strong>
+          <span>إحصائيات حقيقية محفوظة يومياً</span>
+        </div>
+        <div class="visits-strip-metrics">
+          <div class="visits-metric"><span>إجمالي الزيارات</span><strong class="gold-text">${total}</strong></div>
+          <div class="visits-metric"><span>زوار فريدون</span><strong class="emerald-text">${unique}</strong></div>
+          <div class="visits-metric"><span>زيارات اليوم</span><strong>${today}</strong></div>
+          <div class="visits-metric"><span>متواجدون الآن</span><strong class="emerald-text">${active}</strong></div>
+        </div>
+        <button type="button" class="visits-details-btn" id="open-visits-strip-modal">سجل آخر 7 أيام</button>
+      </section>
+    `;
+  }
+
+  async function openVisitsModal() {
+    const modal = document.getElementById("visits-modal");
+    const sumEl = document.getElementById("visits-modal-summary");
+    const tbody = document.getElementById("visits-daily-body");
+    if (!modal || !sumEl || !tbody) return;
+
+    modal.classList.remove("hidden");
+    if (!state.visits) {
+      sumEl.innerHTML = `<div class="muted" style="grid-column:1/-1;font-size:0.84rem">جاري تحميل إحصائيات الزوار...</div>`;
+      tbody.innerHTML = "";
+    }
+    try {
+      const res = await fetch("/api/visits", { cache: "no-store" });
+      if (res.ok) {
+        state.visits = await res.json();
+        updateFooterVisits();
+      }
+    } catch {}
+
+    const v = state.visits;
+    if (!v) {
+      sumEl.innerHTML = `<div class="crimson-text" style="grid-column:1/-1;font-size:0.84rem">تعذّر تحميل بيانات الزوار حالياً.</div>`;
+      return;
+    }
+
+    sumEl.innerHTML = `
+      <div class="visits-sum-box"><span>إجمالي الزيارات</span><strong class="gold-text">${fmt(v.totalVisits)}</strong></div>
+      <div class="visits-sum-box"><span>إجمالي الزوار الفريدين</span><strong class="emerald-text">${fmt(v.uniqueVisitors)}</strong></div>
+      <div class="visits-sum-box"><span>زيارات اليوم (${fmt(v.todayUnique)} فريد)</span><strong>${fmt(v.todayVisits)}</strong></div>
+      <div class="visits-sum-box"><span>متواجدون آخر 5 دقائق</span><strong class="emerald-text">${fmt(v.activeNow)}</strong></div>
+    `;
+
+    const rows = Array.isArray(v.daily) ? v.daily : [];
+    tbody.innerHTML = rows.length
+      ? rows.map((r) => `
+          <tr>
+            <td class="mono">${esc(r.day)}</td>
+            <td class="mono gold-text">${fmt(r.visits)}</td>
+            <td class="mono emerald-text">${fmt(r.uniqueVisitors)}</td>
+          </tr>
+        `).join("")
+      : `<tr><td colspan="3" class="muted" style="text-align:center">لا توجد سجلات يومية بعد</td></tr>`;
+  }
+
+  async function initVisitsTracker() {
+    try {
+      let vid = localStorage.getItem("iraq_visitor_uid_v1") || "";
+      if (!/^[a-zA-Z0-9_-]{8,64}$/.test(vid)) {
+        vid = (window.crypto?.randomUUID ? window.crypto.randomUUID().replace(/-/g, "") : `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+        localStorage.setItem("iraq_visitor_uid_v1", vid);
+      }
+      const alreadyCounted = sessionStorage.getItem("iraq_visit_recorded_v1") === "1";
+      const res = await fetch("/api/visits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ visitorId: vid, mode: alreadyCounted ? "ping" : "visit" }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!alreadyCounted) sessionStorage.setItem("iraq_visit_recorded_v1", "1");
+      state.visits = data;
+      updateFooterVisits();
+      if (state.data && state.tab === "overview") {
+        const existingStrip = document.querySelector(".visits-strip");
+        if (existingStrip) existingStrip.outerHTML = renderVisitsStrip();
+        document.getElementById("open-visits-strip-modal")?.addEventListener("click", openVisitsModal);
+      }
+    } catch {}
   }
 
   function updateHeaderProfile() {
@@ -372,6 +479,8 @@
           <div class="kpi-sub">${d.alliance?.memberCount ? `${d.alliance.memberCount} دولة · ` : ""}${d.allies.length} حليف · ${d.warsWith?.length || 0} حرب</div>
         </div>
       </section>
+
+      ${renderVisitsStrip()}
 
       ${renderProxyStatesHub(d, mc)}
 
@@ -1053,6 +1162,8 @@
       });
     });
 
+    document.getElementById("open-visits-strip-modal")?.addEventListener("click", openVisitsModal);
+
     const goNd = document.getElementById("go-nondonors");
     if (goNd && window.Phase1) {
       goNd.addEventListener("click", () => {
@@ -1355,6 +1466,14 @@
       });
     }
 
+    document.getElementById("open-visits-modal")?.addEventListener("click", openVisitsModal);
+    const visitsModal = document.getElementById("visits-modal");
+    const closeVisitsModal = () => visitsModal?.classList.add("hidden");
+    document.getElementById("visits-modal-close")?.addEventListener("click", closeVisitsModal);
+    visitsModal?.addEventListener("click", (e) => { if (e.target === visitsModal) closeVisitsModal(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeVisitsModal(); });
+
     loadData(false);
+    initVisitsTracker();
   });
 })();

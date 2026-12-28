@@ -1,11 +1,31 @@
+import fs from "node:fs";
+import path from "node:path";
+import dotenv from "dotenv";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-const databaseUrl = (process.env.DATABASE_URL || "").trim();
+function resolveDatabaseUrl(): string {
+  const direct = (process.env.DATABASE_URL || process.env.POSTGRES_URL || "").trim();
+  if (/^postgres(ql)?:\/\//i.test(direct)) return direct;
 
-export const hasDatabase = Boolean(
-  databaseUrl && /^postgres(ql)?:\/\//i.test(databaseUrl),
-);
+  // Fallback when runtime injects empty DATABASE_URL="" before Next.js loads .env.local
+  for (const filename of [".env.local", ".env"]) {
+    try {
+      const filePath = path.join(process.cwd(), filename);
+      if (!fs.existsSync(filePath)) continue;
+      const parsed = dotenv.parse(fs.readFileSync(filePath, "utf8"));
+      const candidate = (parsed.DATABASE_URL || parsed.POSTGRES_URL || "").trim();
+      if (/^postgres(ql)?:\/\//i.test(candidate)) return candidate;
+    } catch {
+      // Ignore unreadable local env files
+    }
+  }
+  return "";
+}
+
+const databaseUrl = resolveDatabaseUrl();
+
+export const hasDatabase = Boolean(databaseUrl);
 
 const globalForDb = globalThis as typeof globalThis & {
   __arenaNextJsPostgresqlPool?: Pool;

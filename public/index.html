@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=5" />
+    <link rel="stylesheet" href="/styles.css?v=6" />
     <link rel="stylesheet" href="/phase1.css?v=7" />
     <link rel="stylesheet" href="/phase2.css?v=3" />
     <link rel="stylesheet" href="/phase3.css?v=4" />
@@ -148,11 +148,42 @@
           </div>
         </div>
         <div class="footer-meta">
+          <button type="button" id="open-visits-modal" class="footer-visits-btn hidden" title="عرض تفاصيل زوار الموقع (آخر 7 أيام)">
+            الزيارات: <strong class="mono tabular-nums" id="fv-total">0</strong>
+            <span aria-hidden="true">·</span>
+            الزوار: <strong class="mono tabular-nums" id="fv-unique">0</strong>
+            <span aria-hidden="true">·</span>
+            اليوم: <strong class="mono tabular-nums" id="fv-today">0</strong>
+          </button>
           <span class="dev-badge">تطوير وبرمجة: <strong>7ayawi</strong></span>
           <span class="footer-source">البيانات مباشرة من <span class="mono">api2.warera.io/trpc</span></span>
         </div>
       </div>
     </footer>
+
+    <!-- Visitor Stats Modal -->
+    <div id="visits-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="visits-modal-title">
+      <div class="modal-card visits-modal-card">
+        <button id="visits-modal-close" class="modal-close" type="button" aria-label="إغلاق">×</button>
+        <div class="visits-modal-head">
+          <h2 id="visits-modal-title">إحصائيات زوار الموقع</h2>
+          <p class="modal-sub">عدّاد حقيقي محفوظ في قاعدة البيانات مع تمييز الزوار الفريدين يومياً.</p>
+        </div>
+        <div id="visits-modal-summary" class="visits-summary-grid"></div>
+        <div class="visits-table-wrap">
+          <table class="visits-table">
+            <thead>
+              <tr>
+                <th>التاريخ</th>
+                <th>الزيارات</th>
+                <th>زوار فريدون</th>
+              </tr>
+            </thead>
+            <tbody id="visits-daily-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
 
     <div id="toast" class="toast hidden" role="status"></div>
     <script src="/phase1.js?v=9" defer></script>
@@ -163,6 +194,6 @@
     <script src="/phase6.js?v=4" defer></script>
     <script src="/phase6-extra.js?v=2" defer></script>
     <script src="/media.js?v=3" defer></script>
-    <script src="/app.js?v=13" defer></script>
+    <script src="/app.js?v=14" defer></script>
   </body>
 </html>
