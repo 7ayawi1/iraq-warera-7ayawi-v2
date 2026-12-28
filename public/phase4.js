@@ -974,6 +974,8 @@
     if (p4.sub === "news") view = renderNewsView();
     else if (p4.sub === "companies") view = renderCompaniesView();
     else if (p4.sub === "optimizer") view = renderOptimizerView();
+    else if (p4.sub === "workers") view = window.Phase6?.renderWorkersSection?.() || "";
+    else if (p4.sub === "writer") view = window.Phase6?.renderWriterGiveawaysSection?.() || "";
     else if (p4.sub === "montecarlo") view = renderMonteCarloView();
     else if (p4.sub === "archive") view = renderArchiveView();
 
@@ -983,6 +985,8 @@
           <button type="button" class="p4-subtab ${p4.sub === "news" ? "active" : ""}" data-p4-sub="news">📰 الأخبار</button>
           <button type="button" class="p4-subtab ${p4.sub === "companies" ? "active" : ""}" data-p4-sub="companies">🏭 شركات المواطنين</button>
           <button type="button" class="p4-subtab ${p4.sub === "optimizer" ? "active" : ""}" data-p4-sub="optimizer">⚙️ مُحسّن العمال</button>
+          <button type="button" class="p4-subtab ${p4.sub === "workers" ? "active" : ""}" data-p4-sub="workers">👷 موزّع العمال والمطارق</button>
+          <button type="button" class="p4-subtab ${p4.sub === "writer" ? "active" : ""}" data-p4-sub="writer">✍️ محرر الأخبار والسحوبات</button>
           <button type="button" class="p4-subtab ${p4.sub === "montecarlo" ? "active" : ""}" data-p4-sub="montecarlo">🎲 محاكي Monte Carlo</button>
           <button type="button" class="p4-subtab ${p4.sub === "archive" ? "active" : ""}" data-p4-sub="archive">🕰️ آلة الزمن والرؤساء</button>
         </div>
@@ -999,6 +1003,10 @@
         rerender();
       }),
     );
+
+    if (["workers", "writer"].includes(p4.sub)) {
+      window.Phase6?.bindEvents?.(root);
+    }
 
     // News events
     root.querySelectorAll("[data-p4-nscope]").forEach((b) =>

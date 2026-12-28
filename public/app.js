@@ -25,6 +25,7 @@
     activeCountry: resolveInitialCountry(),
     data: null,
     tab: "overview",
+    govSub: "cards", // cards | senate
     allianceSub: "pasta",
     donorSearch: "",
     donorSort: "amount",
@@ -721,13 +722,27 @@
       g.vicePresident ? { label: "نائب الرئيس", profile: g.vicePresident, accent: "emerald" } : null,
     ].filter(Boolean);
 
-    return `
+    const govSubtabs = `
+      <div class="subtabs" style="margin-bottom:16px">
+        <button type="button" class="subtab ${state.govSub === "cards" ? "active" : ""}" data-gov-sub="cards">🏛️ الحكومة والبارزون والأحزاب</button>
+        <button type="button" class="subtab ${state.govSub === "senate" ? "active" : ""}" data-gov-sub="senate">🪑 البرلمان والوزارات بالألوان (Senate)</button>
+      </div>`;
+
+    const govHead = `
       <div class="section-head">
         <div>
           <h2>القيادة والحكومة — ${esc(mc.nameAr)}</h2>
           <p>الرئيس، الوزراء، أعضاء الكونغرس (${g.congressMembers.length})، والأحزاب السياسية (${state.data.parties.length})</p>
         </div>
       </div>
+      ${govSubtabs}`;
+
+    if (state.govSub === "senate") {
+      return govHead + (window.Phase6?.renderSenateSection?.() || `<div class="panel">جاري تحميل مخطط البرلمان والحكومة...</div>`);
+    }
+
+    return `
+      ${govHead}
 
       <div class="grid-2" style="margin-bottom:20px">
         ${leaders.map((l) => `
@@ -940,6 +955,8 @@
         </div>
       </div>
 
+      ${window.Phase6?.renderServerStatusSection?.() || ""}
+
       <div class="grid-auto" style="margin-bottom:24px">
         ${RESOURCES_REFS.map((r) => `
           <a class="ref-link" href="${r.url}" target="_blank" rel="noopener">
@@ -977,6 +994,7 @@
     const when = new Date(state.data.fetchedAt).toLocaleString("ar-IQ", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
     document.getElementById("sync-status").innerHTML = `<img src="${flagUrl(mc.code)}" class="flag-xs" alt="" /> <strong>${esc(mc.nameAr)}</strong> · آخر تحديث: <strong>${when}</strong> · <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
 
+    if (state.tab === "tools") state.tab = "overview";
     document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
 
     const main = document.getElementById("app-main");
@@ -995,7 +1013,6 @@
     else if (state.tab === "gov") main.innerHTML = renderGov();
     else if (state.tab === "alliance") main.innerHTML = renderAlliance();
     else if (state.tab === "regions") main.innerHTML = renderRegions();
-    else if (state.tab === "tools" && window.Phase6) main.innerHTML = window.Phase6.renderToolsTab();
     else if (state.tab === "api") main.innerHTML = renderApi();
 
     bindDynamicEvents();
@@ -1014,7 +1031,7 @@
     if (window.Phase5 && state.tab === "leagues") {
       window.Phase5.bindEvents(main);
     }
-    if (window.Phase6 && state.tab === "tools") {
+    if (window.Phase6 && ((state.tab === "gov" && state.govSub === "senate") || state.tab === "api")) {
       window.Phase6.bindEvents(main);
     }
   }
@@ -1100,6 +1117,10 @@
 
     const psort = document.getElementById("player-sort");
     if (psort) psort.addEventListener("change", (e) => { state.playerSort = e.target.value; render(); });
+
+    document.querySelectorAll("[data-gov-sub]").forEach((el) => {
+      el.addEventListener("click", () => { state.govSub = el.dataset.govSub; render(); });
+    });
 
     document.querySelectorAll("[data-sub]").forEach((el) => {
       el.addEventListener("click", () => { state.allianceSub = el.dataset.sub; render(); });

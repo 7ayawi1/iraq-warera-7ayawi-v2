@@ -684,9 +684,11 @@
 
   /* ---------- 1) VERSUS ---------- */
   function renderVersus() {
-    if (!p2.intel && !p2.intelLoading && !p2.intelErr) fetchIntel(false);
-    if (!p2.vsData && !p2.vsLoading && !p2.vsErr) {
-      setTimeout(() => runVersus(p2.vsMode, p2.vsInputA, p2.vsInputB), 0);
+    if (p2.vsMode !== "gear") {
+      if (!p2.intel && !p2.intelLoading && !p2.intelErr) fetchIntel(false);
+      if (!p2.vsData && !p2.vsLoading && !p2.vsErr) {
+        setTimeout(() => runVersus(p2.vsMode, p2.vsInputA, p2.vsInputB), 0);
+      }
     }
 
     const countries = p2.intel?.countries || [];
@@ -810,23 +812,26 @@
             <button type="button" class="p1-subtab ${p2.vsMode === "party" ? "active" : ""}" data-p2-vsmode="party">حزب vs حزب</button>
             <button type="button" class="p1-subtab ${p2.vsMode === "mu" ? "active" : ""}" data-p2-vsmode="mu">وحدة vs وحدة</button>
             <button type="button" class="p1-subtab ${p2.vsMode === "player" ? "active" : ""}" data-p2-vsmode="player">لاعب vs لاعب</button>
+            <button type="button" class="p1-subtab ${p2.vsMode === "gear" ? "active" : ""}" data-p2-vsmode="gear">🛡️ مقارنة العتاد والقدرات</button>
           </div>
         </div>
-        ${optionsList(p2.vsMode)}
-        <form id="p2-vs-form" class="p2-vs-form">
-          <div class="p2-field">
-            <label>الطرف الأول (الأخضر)</label>
-            <input id="p2-vs-a" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputA)}" placeholder="${p2.vsMode === "country" ? "iq أو Iraq" : p2.vsMode === "party" ? "اسم الحزب الأول" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
-          </div>
-          <button type="button" class="p2-vs-swap" id="p2-vs-swap" title="تبديل الطرفين">⇄</button>
-          <div class="p2-field">
-            <label>الطرف الثاني (الذهبي)</label>
-            <input id="p2-vs-b" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputB)}" placeholder="${p2.vsMode === "country" ? "ir أو tr أو sa" : p2.vsMode === "party" ? "اسم الحزب الثاني" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
-          </div>
-          <button type="submit" class="btn-primary">قارن الآن</button>
-        </form>
-        ${presetChips.length ? `<div class="p1-chip-row">${presetChips.map((pr) => `<button type="button" class="p1-chip" data-p2-vspreset-a="${esc(pr.a)}" data-p2-vspreset-b="${esc(pr.b)}">${esc(pr.lbl)}</button>`).join("")}</div>` : ""}
-        ${arenaHtml}
+        ${p2.vsMode === "gear" ? (window.Phase6?.renderCompareSection?.() || `<div class="p2-note">جاري تحميل أداة مقارنة العتاد...</div>`) : `
+          ${optionsList(p2.vsMode)}
+          <form id="p2-vs-form" class="p2-vs-form">
+            <div class="p2-field">
+              <label>الطرف الأول (الأخضر)</label>
+              <input id="p2-vs-a" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputA)}" placeholder="${p2.vsMode === "country" ? "iq أو Iraq" : p2.vsMode === "party" ? "اسم الحزب الأول" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
+            </div>
+            <button type="button" class="p2-vs-swap" id="p2-vs-swap" title="تبديل الطرفين">⇄</button>
+            <div class="p2-field">
+              <label>الطرف الثاني (الذهبي)</label>
+              <input id="p2-vs-b" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputB)}" placeholder="${p2.vsMode === "country" ? "ir أو tr أو sa" : p2.vsMode === "party" ? "اسم الحزب الثاني" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
+            </div>
+            <button type="submit" class="btn-primary">قارن الآن</button>
+          </form>
+          ${presetChips.length ? `<div class="p1-chip-row">${presetChips.map((pr) => `<button type="button" class="p1-chip" data-p2-vspreset-a="${esc(pr.a)}" data-p2-vspreset-b="${esc(pr.b)}">${esc(pr.lbl)}</button>`).join("")}</div>` : ""}
+          ${arenaHtml}
+        `}
       </section>
     `;
   }
@@ -1914,15 +1919,23 @@
       { label: "منحنيات 7 / 30 يوم", sub: "الحبوب وإيرادات الخزينة يومياً", action: () => { window.Phase1?.openTrends?.(); p2.helpers.switchTab("readiness"); } },
       { label: "التحركات والتجنيد", sub: "رصد المنضمين والمغادرين ودولهم", action: () => { window.Phase1?.openImmigration?.(); p2.helpers.switchTab("readiness"); } },
       { label: "رادار اللوت", sub: "أسهل لوت وبونتي", action: () => p2.helpers.switchTab("radar") },
+      { label: "صائد الباونتي والعتاد السهل + ديسكورد", sub: "رصد الباونتي والعتاد البنفسجي والذهبي وتنبيهات ديسكورد", action: () => { window.Phase1?.openRadarHunters?.(); p2.helpers.switchTab("radar"); } },
       { label: "مدقق الجدد", sub: "فحص الأخطاء وغير المتبرعين", action: () => p2.helpers.switchTab("newcomers") },
       { label: "المواجهات (VS)", sub: "مقارنة مع صورة PNG", action: () => p2.helpers.switchTab("versus") },
+      { label: "مقارنة العتاد والقدرات", sub: "مقارنة السلاح والمهارات والثروة للاعبين", action: () => { window.Phase2?.openVersusGear?.(); p2.helpers.switchTab("versus"); } },
       { label: "صيانة النفط + إشعارات ديسكورد", sub: "حاسبة النفط والـ Webhook التلقائي", action: () => { p2.strategySub = "burn"; p2.helpers.switchTab("strategy"); } },
       { label: "التوسع والموارد", sub: "الورق والنفط + Pathfinder + NAP", action: () => p2.helpers.switchTab("strategy") },
       { label: "التحليلات والمشاهير", sub: "Heatmap / هجرة / ثروة / 14 يوم", action: () => p2.helpers.switchTab("analytics") },
       { label: "المحاكي والاقتصاد", sub: "محاكي قتال 8h/24h + G/PP", action: () => p2.helpers.switchTab("sim") },
+      { label: "حاسبة ربح المعركة الحية", sub: "حاسبة الدمج والباونتي والذخيرة", action: () => { window.Phase3?.openSimSub?.("profit"); p2.helpers.switchTab("sim"); } },
+      { label: "حاسبة الاستنزاف (AFK)", sub: "ساعة 24h للصحة والأكل قبل الخروج", action: () => { window.Phase3?.openSimSub?.("edging"); p2.helpers.switchTab("sim"); } },
+      { label: "الصناديق والصناعة (Cases EV)", sub: "فاحص الصناديق والحظ والدمج والصناعة", action: () => { window.Phase3?.openSimSub?.("cases"); p2.helpers.switchTab("sim"); } },
+      { label: "أسعار السوق ودفتر الأوامر", sub: "منحنيات الأسعار والـ Order Book وArbitrage", action: () => { window.Phase3?.openSimSub?.("market"); p2.helpers.switchTab("sim"); } },
       { label: "الأخبار والمقالات", sub: "أخبار WarEra العربية والعالمية", action: () => { window.Phase4?.openSub?.("news"); p2.helpers.switchTab("phase4"); } },
       { label: "شركات المواطنين", sub: "مسح الشركات داخل وخارج العراق", action: () => { window.Phase4?.openSub?.("companies"); p2.helpers.switchTab("phase4"); } },
       { label: "مُحسّن العمال والأدوات", sub: "توزيع العمال والترقيات", action: () => { window.Phase4?.openSub?.("optimizer"); p2.helpers.switchTab("phase4"); } },
+      { label: "موزّع العمال والمطارق (الحي)", sub: "ترتيب العمال وأعلى الشركات ربحية G/PP", action: () => { window.Phase4?.openSub?.("workers"); p2.helpers.switchTab("phase4"); } },
+      { label: "محرر الأخبار والسحوبات", sub: "قوالب وزارة الإعلام + Giveaway Finder", action: () => { window.Phase4?.openSub?.("writer"); p2.helpers.switchTab("phase4"); } },
       { label: "محاكي Monte Carlo", sub: "5,000 تجربة عشوائية", action: () => { window.Phase4?.openSub?.("montecarlo"); p2.helpers.switchTab("phase4"); } },
       { label: "آلة الزمن والرؤساء", sub: "لقطات الخريطة وأرشيف العهدات", action: () => { window.Phase4?.openSub?.("archive"); p2.helpers.switchTab("phase4"); } },
       { label: "المساعد الذكي AI", sub: "محادثة Gemini + تقرير فوري", action: () => window.Phase3?.openAdvisor?.("ai") },
@@ -2124,6 +2137,10 @@
         p2.vsMode = mode;
         p2.vsData = null;
         p2.vsErr = "";
+        if (mode === "gear") {
+          p2.helpers.rerender();
+          return;
+        }
         if (mode === "country") { p2.vsInputA = getCountry().code; p2.vsInputB = "ir"; }
         else if (mode === "party") {
           const pts = p2.intel?.parties || p2.helpers.getAppData?.()?.parties || [];
@@ -2141,6 +2158,10 @@
         p2.helpers.rerender();
       });
     });
+
+    if (p2.helpers.getTab?.() === "versus" && p2.vsMode === "gear") {
+      window.Phase6?.bindEvents?.(root);
+    }
 
     const vsForm = root.querySelector("#p2-vs-form");
     if (vsForm) {
@@ -2415,6 +2436,7 @@
     openWatchlist: () => openCmd("watchlist"),
     openDonorVsDmg: () => { p2.analyticsSub = "donorDmg"; if (!p2.intel && !p2.intelLoading) fetchIntel(false); },
     openPartyVersus: (a, b) => { p2.vsMode = "party"; if (a && b) runVersus("party", a, b); },
+    openVersusGear: () => { p2.vsMode = "gear"; },
     toggleWatch,
     updateWatchBadge,
     getIntel: () => p2.intel,

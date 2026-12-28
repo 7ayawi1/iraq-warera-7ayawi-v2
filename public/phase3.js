@@ -261,19 +261,31 @@
       `;
     })();
 
-    const errBanner = iState.err
+    const showIntelErr = (p3.simSub === "combat" || p3.simSub === "economy") && iState.err;
+    const errBanner = showIntelErr
       ? `<div class="p2-note" style="border-color:rgba(239,68,68,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span class="crimson-text">⚠️ تعذّر تحديث الأسعار الحية (${esc(iState.err)}) — تُستخدم أسعار مرجعية مؤقتاً.</span><button type="button" class="p2-btn-ghost" id="p3-intel-retry">↻ إعادة المحاولة</button></div>`
       : "";
+
+    let bodyHtml = ecoView;
+    if (p3.simSub === "combat") bodyHtml = combatView;
+    else if (p3.simSub === "profit") bodyHtml = window.Phase6?.renderProfitSection?.() || "";
+    else if (p3.simSub === "edging") bodyHtml = window.Phase6?.renderEdgingSection?.() || "";
+    else if (p3.simSub === "cases") bodyHtml = window.Phase6?.renderCasesCraftingSection?.() || "";
+    else if (p3.simSub === "market") bodyHtml = window.Phase6?.renderMarketSection?.() || "";
 
     return `
       <div class="p1-toolbar">
         <div class="p1-subtabs">
           <button type="button" class="p1-subtab ${p3.simSub === "combat" ? "active" : ""}" data-p3-sub="combat">⚔️ محاكي القتال (8h / 24h)</button>
+          <button type="button" class="p1-subtab ${p3.simSub === "profit" ? "active" : ""}" data-p3-sub="profit">💰 ربح المعركة الحية</button>
+          <button type="button" class="p1-subtab ${p3.simSub === "edging" ? "active" : ""}" data-p3-sub="edging">⏱️ الاستنزاف (AFK)</button>
+          <button type="button" class="p1-subtab ${p3.simSub === "cases" ? "active" : ""}" data-p3-sub="cases">📦 الصناديق والصناعة</button>
+          <button type="button" class="p1-subtab ${p3.simSub === "market" ? "active" : ""}" data-p3-sub="market">📈 السوق ودفتر الأوامر</button>
           <button type="button" class="p1-subtab ${p3.simSub === "economy" ? "active" : ""}" data-p3-sub="economy">🏭 مُحسّن الشركات (G/PP)</button>
         </div>
       </div>
       ${errBanner}
-      ${p3.simSub === "combat" ? combatView : ecoView}
+      ${bodyHtml}
     `;
   }
 
@@ -846,6 +858,9 @@
 
   function bindEvents(root) {
     root.querySelectorAll("[data-p3-sub]").forEach((b) => b.addEventListener("click", () => { p3.simSub = b.dataset.p3Sub; p3.helpers.rerender(); }));
+    if (["profit", "edging", "cases", "market"].includes(p3.simSub)) {
+      window.Phase6?.bindEvents?.(root);
+    }
     root.querySelectorAll("[data-p3-preset]").forEach((b) => b.addEventListener("click", () => { p3.sim.hours = Number(b.dataset.p3Preset); p3.helpers.rerender(); }));
 
     const bindNum = (id, key) => {
@@ -917,6 +932,9 @@
       });
     },
     renderSimTab,
+    openSimSub(sub) {
+      p3.simSub = sub;
+    },
     bindEvents,
     openAdvisor: (tab) => { if (tab) p3.advisorTab = tab; p3.advisorOpen = true; renderAdvisorDrawer(); },
     refreshAdvisor: () => { if (p3.advisorOpen && p3.advisorTab === "brief") renderAdvisorDrawer(); },

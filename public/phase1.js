@@ -47,6 +47,7 @@
     immNotifyLoading: false,
 
     radar: null,
+    radarSub: "fronts", // fronts | hunters
     radarUserId: "",
     radarLoading: false,
     radarErr: "",
@@ -1078,15 +1079,27 @@
 
   /* ===================== TAB 2: EASY LOOT & NET PROFIT RADAR ===================== */
   function renderRadar() {
+    const radarSubtabs = `
+      <div class="p1-toolbar" style="margin-bottom:12px">
+        <div class="p1-subtabs">
+          <button type="button" class="p1-subtab ${p1.radarSub === "fronts" ? "active" : ""}" data-p1-radarsub="fronts">📡 رادار الجبهات واللوت الحي</button>
+          <button type="button" class="p1-subtab ${p1.radarSub === "hunters" ? "active" : ""}" data-p1-radarsub="hunters">🎯 صائد الباونتي والعتاد السهل + ديسكورد</button>
+        </div>
+      </div>`;
+
+    if (p1.radarSub === "hunters") {
+      return radarSubtabs + (window.Phase6?.renderWarBountiesSection?.() || `<div class="panel" style="text-align:center">جاري تحميل صائد الباونتي والعتاد السهل...</div>`);
+    }
+
     const curUid = p1.helpers.getProfile?.()?._id || "";
     if ((!p1.radar && !p1.radarLoading && !p1.radarErr) || (p1.radar && curUid !== p1.radarUserId && !p1.radarLoading)) {
       fetchRadar(false);
     }
     if (p1.radarLoading && !p1.radar) {
-      return `<div class="panel p1-loading"><div class="spinner" style="margin:0 auto 12px"></div><p>جاري مسح المعارك الحية لحساب أقل دامج للوت وصافي الربح لكل جبهة...</p></div>`;
+      return radarSubtabs + `<div class="panel p1-loading"><div class="spinner" style="margin:0 auto 12px"></div><p>جاري مسح المعارك الحية لحساب أقل دامج للوت وصافي الربح لكل جبهة...</p></div>`;
     }
     if (p1.radarErr && !p1.radar) {
-      return `<div class="panel" style="text-align:center"><p class="crimson-text">${esc(p1.radarErr)}</p><button class="p1-btn primary" data-p1-refresh="radar" style="margin-top:10px">إعادة المحاولة</button></div>`;
+      return radarSubtabs + `<div class="panel" style="text-align:center"><p class="crimson-text">${esc(p1.radarErr)}</p><button class="p1-btn primary" data-p1-refresh="radar" style="margin-top:10px">إعادة المحاولة</button></div>`;
     }
     const s = p1.radar.summary;
     const cfg = p1.radarNet;
@@ -1218,7 +1231,7 @@
         </div>
       </div>`;
 
-    return kpis + netBar + `
+    return radarSubtabs + kpis + netBar + `
       <div class="panel" style="margin-bottom:14px">
         <div class="p1-toolbar" style="margin-bottom:8px">
           <div class="p1-chip-row" style="margin-bottom:0">
@@ -1863,6 +1876,17 @@
     bindSearch("#p1-audit-search", "auditSearch", "auditLimit");
     bindSearch("#p1-nondonor-search", "nonDonorSearch", "nonDonorLimit");
 
+    root.querySelectorAll("[data-p1-radarsub]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        p1.radarSub = btn.dataset.p1Radarsub;
+        p1.helpers.rerender();
+      });
+    });
+
+    if (p1.helpers.getTab?.() === "radar" && p1.radarSub === "hunters") {
+      window.Phase6?.bindEvents?.(root);
+    }
+
     root.querySelectorAll("[data-p1-bfilter]").forEach((btn) => {
       btn.addEventListener("click", () => { p1.radarFilter = btn.dataset.p1Bfilter; p1.helpers.rerender(); });
     });
@@ -1961,6 +1985,9 @@
     renderNewcomers,
     bindEvents,
     openCardModal,
+    openRadarHunters() {
+      p1.radarSub = "hunters";
+    },
     openNonDonors() {
       p1.newcomersSub = "nondonors";
     },

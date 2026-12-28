@@ -11,6 +11,7 @@ import {
 import { MANAGED_COUNTRIES, resolveManagedCountry } from "@/lib/countries";
 import { trpcGetFast } from "@/lib/mu-allocator";
 import { getDiscordConfigState, sendDiscordWebhookPayload } from "@/lib/alerts-and-metrics";
+import { recordMarketSnapshot } from "@/lib/tools-extra";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -158,6 +159,7 @@ export async function GET(req: NextRequest) {
     if (regsObj && typeof regsObj === "object") cacheSet("meta:regions", regsObj, 30 * 60 * 1000);
 
     const prices: Record<string, number> = pricesResp && typeof pricesResp === "object" ? pricesResp : {};
+    recordMarketSnapshot(prices).catch(() => {});
     const itemsCfg: Record<string, AnyObj> = gameConfig?.items || {};
     const mergingCost: Record<string, number> = gameConfig?.mergingCost || {
       common: 2,

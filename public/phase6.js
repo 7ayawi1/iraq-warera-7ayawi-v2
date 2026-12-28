@@ -114,11 +114,19 @@
 
   const fmt = (n, d = 2) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: d });
 
+  const P6_ACTIVE_TABS = new Set(["radar", "sim", "phase4", "api"]);
+
+  function ensureLoaded() {
+    if (!state.data && !state.loading && !state.error) {
+      fetchPack(false);
+    }
+  }
+
   async function fetchPack(force = false) {
     if (state.loading) return;
     state.loading = true;
     state.error = null;
-    if (cfg.getTab() === "tools") cfg.rerender();
+    if (P6_ACTIVE_TABS.has(cfg.getTab())) cfg.rerender();
     try {
       const res = await fetch(`/api/tools-pack${force ? "?refresh=1" : ""}`, { cache: "no-store" });
       const json = await res.json();
@@ -133,7 +141,7 @@
       state.error = e instanceof Error ? e.message : "تعذّر جلب بيانات الأدوات";
     } finally {
       state.loading = false;
-      if (cfg.getTab() === "tools") cfg.rerender();
+      if (P6_ACTIVE_TABS.has(cfg.getTab())) cfg.rerender();
     }
   }
 
@@ -158,6 +166,7 @@
   }
 
   function renderEconomySub() {
+    ensureLoaded();
     const d = state.data;
     if (state.loading && !d) return `<div class="p6-card"><div class="p6-empty">جاري تحميل أسعار السوق ووصفات الصناعة...</div></div>`;
     if (state.error && !d) return `<div class="p6-card"><div class="p6-empty">${esc(state.error)}<br/><br/><button type="button" class="p6-btn p6-btn-primary" id="p6-retry">إعادة المحاولة</button></div></div>`;
@@ -540,10 +549,22 @@
     `;
   }
 
-  function renderBountiesSub() {
+  function renderWarBountiesOnly() {
+    ensureLoaded();
     const d = state.data;
-    if (state.loading && !d) return `<div class="p6-card"><div class="p6-empty">جاري فحص العقود النشطة والسحوبات...</div></div>`;
-    if (!d) return "";
+    if (state.loading && !d) {
+      return `
+        ${window.Phase6Extra ? window.Phase6Extra.renderAutoAlertPanel(cfg) : ""}
+        <div class="p6-card"><div class="p6-empty">جاري فحص المعارك والعتاد السهل وعقود الباونتي...</div></div>
+      `;
+    }
+    if (state.error && !d) {
+      return `
+        ${window.Phase6Extra ? window.Phase6Extra.renderAutoAlertPanel(cfg) : ""}
+        <div class="p6-card"><div class="p6-empty">${esc(state.error)}<br/><br/><button type="button" class="p6-btn p6-btn-primary" id="p6-retry">إعادة المحاولة</button></div></div>
+      `;
+    }
+    if (!d) return window.Phase6Extra ? window.Phase6Extra.renderAutoAlertPanel(cfg) : "";
 
     const allBounties = d.bounties || [];
     const highBounties = allBounties.filter((b) => b.isHighBounty);
@@ -553,16 +574,17 @@
       return true;
     });
     const gearList = d.easyGearBattles || [];
-    const giveaways = d.giveaways || [];
 
     return `
-      <section class="p6-card">
+      ${window.Phase6Extra ? window.Phase6Extra.renderAutoAlertPanel(cfg) : ""}
+      <section class="p6-card" style="margin-bottom:14px">
         <div class="p6-row" style="justify-content:space-between;margin-bottom:10px">
           <div>
             <div class="p6-card-title">صائد المعارك والعتاد السهل (بنفسجي T4 / ذهبي T5–T6 بدمج ≤ 100,000)</div>
             <div class="p6-card-sub" style="margin-bottom:0">تم فحص ${d.scannedBattlesForGear || 0} معركة نشطة · يرصد أي عتاد بنفسجي أو ذهبي بدمج 10K–100K أو أقل</div>
           </div>
           <div class="p6-row">
+            <button type="button" class="p6-btn" id="p6-refresh">↻ تحديث الرادار</button>
             <button type="button" class="p6-btn p6-btn-discord" id="p6-send-all-gear" ${state.sendingDiscord || !gearList.length ? "disabled" : ""}>إرسال الكل (@everyone)</button>
           </div>
         </div>
@@ -590,43 +612,56 @@
         </div>
       </section>
 
-      <div class="p6-grid-2">
-        <section class="p6-card">
-          <div class="p6-row" style="justify-content:space-between;margin-bottom:10px">
-            <div>
-              <div class="p6-card-title">صائد العقود والمكافآت (Bounty Hunter)</div>
-              <div class="p6-card-sub" style="margin-bottom:0">رصد تلقائي لأي باونتي ≥ 40 عملة/مليون وبمبلغ متبقي &gt; 50 عملة</div>
-            </div>
-            <button type="button" class="p6-btn p6-btn-discord" id="p6-send-high-bounties" ${state.sendingDiscord || !highBounties.length ? "disabled" : ""}>إرسال العالية (${highBounties.length}) @everyone</button>
+      <section class="p6-card">
+        <div class="p6-row" style="justify-content:space-between;margin-bottom:10px">
+          <div>
+            <div class="p6-card-title">صائد العقود والمكافآت (Bounty Hunter)</div>
+            <div class="p6-card-sub" style="margin-bottom:0">رصد تلقائي لأي باونتي ≥ 40 عملة/مليون وبمبلغ متبقي &gt; 50 عملة</div>
           </div>
-          <div class="p6-seg" style="margin-bottom:10px">
-            <button type="button" class="p6-seg-btn ${state.bountyScope === "high" ? "active" : ""}" data-p6-bscope="high">عالية 40+/1M (${highBounties.length})</button>
-            <button type="button" class="p6-seg-btn ${state.bountyScope === "managed" ? "active" : ""}" data-p6-bscope="managed">دولنا فقط</button>
-            <button type="button" class="p6-seg-btn ${state.bountyScope === "all" ? "active" : ""}" data-p6-bscope="all">الكل (${allBounties.length})</button>
-          </div>
-          <div class="p6-item-list">
-            ${list.slice(0, 20).map((b) => {
-              const origIdx = allBounties.indexOf(b);
-              return `
-                <div class="p6-item ${b.isHighBounty ? "p6-item-high" : ""}">
-                  <div style="flex:1;min-width:190px">
-                    <div style="font-weight:700;font-size:.86rem">${b.isHighBounty ? "باونتي عالية · " : ""}${esc(b.countryName)} (${esc(b.sideLabelAr)}) ضد ${esc(b.opponentName)}</div>
-                    <div class="p6-mini-lbl">${esc(b.regionName)} · <strong class="mono">${fmt(b.moneyPer1mDamages, 1)} g / 1M</strong> · متبقي <strong class="mono">${fmt(b.moneyPool, 1)} g</strong></div>
-                  </div>
-                  <div class="p6-row">
-                    <button type="button" class="p6-btn p6-btn-discord" data-p6-send-bounty="${origIdx}" ${state.sendingDiscord ? "disabled" : ""}>إرسال لديسكورد</button>
-                    <button type="button" class="p6-btn" data-p6-copy-bounty="${origIdx}">نسخ</button>
-                    <a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer">دخول</a>
-                  </div>
+          <button type="button" class="p6-btn p6-btn-discord" id="p6-send-high-bounties" ${state.sendingDiscord || !highBounties.length ? "disabled" : ""}>إرسال العالية (${highBounties.length}) @everyone</button>
+        </div>
+        <div class="p6-seg" style="margin-bottom:10px">
+          <button type="button" class="p6-seg-btn ${state.bountyScope === "high" ? "active" : ""}" data-p6-bscope="high">عالية 40+/1M (${highBounties.length})</button>
+          <button type="button" class="p6-seg-btn ${state.bountyScope === "managed" ? "active" : ""}" data-p6-bscope="managed">دولنا فقط</button>
+          <button type="button" class="p6-seg-btn ${state.bountyScope === "all" ? "active" : ""}" data-p6-bscope="all">الكل (${allBounties.length})</button>
+        </div>
+        <div class="p6-item-list">
+          ${list.slice(0, 25).map((b) => {
+            const origIdx = allBounties.indexOf(b);
+            return `
+              <div class="p6-item ${b.isHighBounty ? "p6-item-high" : ""}">
+                <div style="flex:1;min-width:190px">
+                  <div style="font-weight:700;font-size:.86rem">${b.isHighBounty ? "باونتي عالية · " : ""}${esc(b.countryName)} (${esc(b.sideLabelAr)}) ضد ${esc(b.opponentName)}</div>
+                  <div class="p6-mini-lbl">${esc(b.regionName)} · <strong class="mono">${fmt(b.moneyPer1mDamages, 1)} g / 1M</strong> · متبقي <strong class="mono">${fmt(b.moneyPool, 1)} g</strong></div>
                 </div>
-              `;
-            }).join("") || `<div class="p6-empty">لا توجد عقود مكافأة مطابقة حالياً ضمن هذا الفلتر.</div>`}
-          </div>
-        </section>
+                <div class="p6-row">
+                  <button type="button" class="p6-btn p6-btn-discord" data-p6-send-bounty="${origIdx}" ${state.sendingDiscord ? "disabled" : ""}>إرسال لديسكورد</button>
+                  <button type="button" class="p6-btn" data-p6-copy-bounty="${origIdx}">نسخ</button>
+                  <a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer">دخول</a>
+                </div>
+              </div>
+            `;
+          }).join("") || `<div class="p6-empty">لا توجد عقود مكافأة مطابقة حالياً ضمن هذا الفلتر.</div>`}
+        </div>
+      </section>
+    `;
+  }
 
+  function renderWriterAndGiveawaysSection() {
+    ensureLoaded();
+    const d = state.data;
+    const giveaways = d?.giveaways || [];
+    return `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        ${renderWriterSub()}
         <section class="p6-card">
-          <div class="p6-card-title">صائد السحوبات والهدايا (Giveaway Finder)</div>
-          <div class="p6-card-sub">تم فحص آخر ${d.scannedArticlesCount || 0} مقالات حديثة في WarEra</div>
+          <div class="p6-row" style="justify-content:space-between;margin-bottom:8px">
+            <div>
+              <div class="p6-card-title">صائد السحوبات والهدايا (Giveaway Finder)</div>
+              <div class="p6-card-sub" style="margin-bottom:0">${d ? `تم فحص آخر ${d.scannedArticlesCount || 0} مقالات حديثة في WarEra` : "جاري فحص أحدث مقالات السحوبات في WarEra..."}</div>
+            </div>
+            <button type="button" class="p6-btn" id="p6-refresh">↻ فحص السحوبات</button>
+          </div>
           <div class="p6-item-list">
             ${giveaways.map((g) => {
               const done = state.joinedGiveaways.has(g._id);
@@ -634,7 +669,7 @@
                 <div class="p6-item" style="${done ? "opacity:.6" : ""}">
                   <div style="flex:1;min-width:180px">
                     <div style="font-weight:700;font-size:.85rem">${esc(g.title)}</div>
-                    <div class="p6-mini-lbl">${esc(g.language)} · ${esc(g.excerpt.slice(0, 80))}</div>
+                    <div class="p6-mini-lbl">${esc(g.language)} · ${esc(g.excerpt.slice(0, 90))}</div>
                   </div>
                   <div class="p6-row">
                     <button type="button" class="p6-btn" data-p6-gw="${esc(g._id)}">${done ? "تم الاشتراك ✓" : "تحديد كمشترك"}</button>
@@ -642,50 +677,26 @@
                   </div>
                 </div>
               `;
-            }).join("") || `<div class="p6-empty">لا توجد مقالات سحوبات مطابقة في آخر ${d.scannedArticlesCount || 40} مقالة.</div>`}
+            }).join("") || `<div class="p6-empty">${state.loading && !d ? "جاري فحص المقالات..." : `لا توجد مقالات سحوبات مطابقة في آخر ${d?.scannedArticlesCount || 40} مقالة.`}</div>`}
           </div>
         </section>
       </div>
     `;
   }
 
-  function renderToolsTab() {
-    if (!state.data && !state.loading && !state.error) {
-      setTimeout(() => fetchPack(false), 10);
-    }
-
+  function renderServerStatusSection() {
+    ensureLoaded();
     const st = state.data?.status;
     const stCls = !st ? "" : !st.ok ? "bad" : st.latencyMs < 1500 ? "ok" : "warn";
-
     return `
-      <div class="p6-wrap">
-        <div class="p6-head">
-          <div>
-            <h1 class="p6-title">أدوات إضافية سريعة</h1>
-            <p class="p6-sub">الصناديق والصناعة، البرلمان والحكومة، محرر أخبار وزارة الإعلام، حاسبة الاستنزاف، وصائد العقود والسحوبات.</p>
-          </div>
-          <div class="p6-row">
-            <span class="p6-status">حالة خوادم WarEra: <strong class="${stCls}">${st ? `${esc(st.labelAr)} · ${st.latencyMs}ms` : "جاري الفحص..."}</strong></span>
-            <button type="button" class="p6-btn" id="p6-refresh">تحديث</button>
-          </div>
-        </div>
-
-        <nav class="p6-seg" aria-label="أدوات إضافية">
-          <button type="button" class="p6-seg-btn ${state.sub === "economy" ? "active" : ""}" data-p6-sub="economy">1. الصناديق والصناعة</button>
-          <button type="button" class="p6-seg-btn ${state.sub === "senate" ? "active" : ""}" data-p6-sub="senate">2. البرلمان والحكومة</button>
-          <button type="button" class="p6-seg-btn ${state.sub === "writer" ? "active" : ""}" data-p6-sub="writer">3. محرر الأخبار</button>
-          <button type="button" class="p6-seg-btn ${state.sub === "edging" ? "active" : ""}" data-p6-sub="edging">4. حاسبة الاستنزاف</button>
-          <button type="button" class="p6-seg-btn ${state.sub === "bounties" ? "active" : ""}" data-p6-sub="bounties">5. صائد المعارك والعقود</button>
-        </nav>
-
-        ${state.sub === "economy" ? renderEconomySub() : ""}
-        ${state.sub === "senate" ? renderSenateSub() : ""}
-        ${state.sub === "writer" ? renderWriterSub() : ""}
-        ${state.sub === "edging" ? renderEdgingSub() : ""}
-        ${state.sub === "bounties" ? renderBountiesSub() : ""}
+      <div class="p6-card" style="margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <div class="p6-status">حالة خوادم WarEra الحية: <strong class="${stCls}">${st ? `${esc(st.labelAr)} · ${st.latencyMs}ms` : "جاري الفحص..."}</strong></div>
+        <button type="button" class="p6-btn" id="p6-refresh">↻ فحص الاستجابة الآن</button>
       </div>
     `;
   }
+
+
 
   function bindEvents(root) {
     root.querySelector("#p6-refresh")?.addEventListener("click", () => fetchPack(true));
@@ -851,13 +862,29 @@
         cfg.rerender();
       });
     });
+
+    if (window.Phase6Extra) window.Phase6Extra.bindEvents(root, cfg);
   }
 
   window.Phase6 = {
     configure(nextCfg) {
       cfg = { ...cfg, ...nextCfg };
     },
-    renderToolsTab,
+    ensureLoaded,
+    getData: () => state.data,
+    renderSenateSection: renderSenateSub,
+    renderWarBountiesSection: renderWarBountiesOnly,
+    renderCasesCraftingSection: renderEconomySub,
+    renderEdgingSection: renderEdgingSub,
+    renderWriterGiveawaysSection: renderWriterAndGiveawaysSection,
+    renderServerStatusSection,
+    renderWorkersSection: () => (window.Phase6Extra ? window.Phase6Extra.renderWorkersSub(cfg) : ""),
+    renderMarketSection: () => (window.Phase6Extra ? window.Phase6Extra.renderMarketSub(cfg) : ""),
+    renderCompareSection: () => (window.Phase6Extra ? window.Phase6Extra.renderCompareSub(cfg) : ""),
+    renderProfitSection: () => {
+      ensureLoaded();
+      return window.Phase6Extra ? window.Phase6Extra.renderProfitSub(cfg, state.data) : "";
+    },
     bindEvents,
     refresh() {
       return fetchPack(true);
