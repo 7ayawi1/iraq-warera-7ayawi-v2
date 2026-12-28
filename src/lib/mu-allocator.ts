@@ -3,6 +3,24 @@ import { IRAQ_ID } from "@/lib/countries";
 
 export { IRAQ_ID };
 export const MU_CAPACITY = 25;
+export const DORM_CAPACITY: Record<number, number> = { 1: 5, 2: 10, 3: 15, 4: 20, 5: 25 };
+
+export function getMuDormLevel(mu: AnyObj): number {
+  const lvl = Number(mu?.activeUpgradeLevels?.dormitories ?? 0);
+  if (lvl >= 1 && lvl <= 5) return Math.round(lvl);
+  const cnt = Array.isArray(mu?.members) ? mu.members.length : Number(mu?.memberCount ?? 0);
+  if (cnt > 20) return 5;
+  if (cnt > 15) return 4;
+  if (cnt > 10) return 3;
+  if (cnt > 5) return 2;
+  return 5;
+}
+
+export function getMuCapacity(mu: AnyObj): number {
+  const lvl = Number(mu?.activeUpgradeLevels?.dormitories ?? 0);
+  if (lvl >= 1 && lvl <= 5) return DORM_CAPACITY[Math.round(lvl)] ?? MU_CAPACITY;
+  return MU_CAPACITY;
+}
 
 type AnyObj = Record<string, any>;
 
@@ -283,14 +301,15 @@ export function computeMuRecommendations(
   const slots = onlyCountry
     .map((m) => {
       const memberCount = Array.isArray(m.members) ? m.members.length : Number(m.memberCount ?? 0);
-      const openSlots = Math.max(0, MU_CAPACITY - memberCount);
+      const capacity = typeof m.capacity === "number" && m.capacity > 0 ? m.capacity : getMuCapacity(m);
+      const openSlots = Math.max(0, capacity - memberCount);
       const weeklyDmg = Number(m?.rankings?.muWeeklyDamages?.value ?? m?.weeklyDamages ?? 0);
       return {
         _id: String(m._id),
         name: String(m.name || "وحدة عسكرية"),
         avatarUrl: m.avatarUrl || null,
         memberCount,
-        capacity: MU_CAPACITY,
+        capacity,
         initialOpenSlots: openSlots,
         remaining: openSlots,
         assignedNow: 0,
@@ -338,7 +357,7 @@ export function computeMuRecommendations(
           name: picked.name,
           avatarUrl: picked.avatarUrl,
           memberCount: picked.memberCount,
-          capacity: MU_CAPACITY,
+          capacity: picked.capacity,
           openSlots: picked.initialOpenSlots,
           weeklyDmg: picked.weeklyDmg,
         },

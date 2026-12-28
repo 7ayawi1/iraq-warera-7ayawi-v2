@@ -984,6 +984,7 @@
     else if (state.tab === "donors") main.innerHTML = renderDonors();
     else if (state.tab === "players") main.innerHTML = renderPlayers();
     else if (state.tab === "readiness" && window.Phase1) main.innerHTML = window.Phase1.renderReadiness();
+    else if (state.tab === "leagues" && window.Phase5) main.innerHTML = window.Phase5.renderLeaguesTab();
     else if (state.tab === "radar" && window.Phase1) main.innerHTML = window.Phase1.renderRadar();
     else if (state.tab === "newcomers" && window.Phase1) main.innerHTML = window.Phase1.renderNewcomers();
     else if (state.tab === "versus" && window.Phase2) main.innerHTML = window.Phase2.renderVersus();
@@ -994,6 +995,7 @@
     else if (state.tab === "gov") main.innerHTML = renderGov();
     else if (state.tab === "alliance") main.innerHTML = renderAlliance();
     else if (state.tab === "regions") main.innerHTML = renderRegions();
+    else if (state.tab === "tools" && window.Phase6) main.innerHTML = window.Phase6.renderToolsTab();
     else if (state.tab === "api") main.innerHTML = renderApi();
 
     bindDynamicEvents();
@@ -1008,6 +1010,12 @@
     }
     if (window.Phase4 && state.tab === "phase4") {
       window.Phase4.bindEvents(main);
+    }
+    if (window.Phase5 && state.tab === "leagues") {
+      window.Phase5.bindEvents(main);
+    }
+    if (window.Phase6 && state.tab === "tools") {
+      window.Phase6.bindEvents(main);
     }
   }
 
@@ -1303,6 +1311,25 @@
           render();
           window.scrollTo({ top: 0, behavior: "smooth" });
         },
+        rerender: render,
+      });
+    }
+
+    if (window.Phase5) {
+      window.Phase5.configure({
+        showToast,
+        getTab: () => state.tab,
+        rerender: render,
+      });
+    }
+
+    if (window.Phase6) {
+      window.Phase6.configure({
+        showToast,
+        getTab: () => state.tab,
+        getAppData: () => state.data,
+        getCountry: getActiveCountry,
+        getProfile: () => state.userProfile,
         rerender: render,
       });
     }

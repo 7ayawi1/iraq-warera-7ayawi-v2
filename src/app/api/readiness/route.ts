@@ -10,6 +10,8 @@ import {
   fetchAllCountryUserIds,
   fetchFullUsersBatched,
   fetchLiteUsersBatched,
+  getMuCapacity,
+  getMuDormLevel,
   trpcGetFast,
 } from "@/lib/mu-allocator";
 import { resolveManagedCountry } from "@/lib/countries";
@@ -564,7 +566,9 @@ export async function GET(req: NextRequest) {
         const weeklyDamages = Number(m?.rankings?.muWeeklyDamages?.value ?? 0);
         const totalDamages = Number(m?.rankings?.muDamages?.value ?? 0);
         const muWealth = Number(m?.rankings?.muWealth?.value ?? 0);
-        const openSlots = Math.max(0, MU_CAPACITY - memberIds.length);
+        const capacity = getMuCapacity(m);
+        const dormLevel = getMuDormLevel(m);
+        const openSlots = Math.max(0, capacity - memberIds.length);
 
         return {
           _id: m._id,
@@ -572,6 +576,8 @@ export async function GET(req: NextRequest) {
           avatarUrl: m.avatarUrl || null,
           isIraqMu: m.country === target.id,
           level: Number(m?.leveling?.level ?? 1),
+          leagueDivision: typeof m?.leagueDivision === "number" ? m.leagueDivision : null,
+          dormLevel,
           weeklyDamages,
           totalDamages,
           monthlyDamages: weeklyDamages, // backwards compat alias showing real weekly damage instead of broken 0
@@ -582,7 +588,7 @@ export async function GET(req: NextRequest) {
           leaderId: m.user || null,
           leaderName,
           memberCount: memberIds.length,
-          capacity: MU_CAPACITY,
+          capacity,
           openSlots,
           trackedCount: membersList.length,
           activeCount: membersList.filter((p: any) => p.isActive).length,
