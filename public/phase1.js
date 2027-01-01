@@ -994,7 +994,8 @@
     const activeCount = p1.readinessFilters.size + (hasLevelFilter ? 1 : 0);
     const lvlLabel = levelFilterLabel();
 
-    return kpis + goalsHtml + barHtml + trendsHtml + spyHtml + subtabs + `
+    const fireBarHtml = window.SkoPack?.renderFirepowerBar?.(p1.readiness) || "";
+    return kpis + goalsHtml + fireBarHtml + barHtml + trendsHtml + spyHtml + subtabs + `
       <div class="p1-chip-row">
         <button class="p1-chip ${activeCount === 0 ? "active" : ""}" data-p1-rfilter="all">الكل (${fmt(p1.readiness.players.length)})</button>
         ${filters.map(([k, lbl]) => `<button class="p1-chip ${p1.readinessFilters.has(k) ? "active-multi" : ""}" data-p1-rfilter="${k}">${p1.readinessFilters.has(k) ? "✓ " : ""}${lbl}</button>`).join("")}
@@ -1450,59 +1451,151 @@
     ctx.closePath();
   }
 
-  async function drawPlayerCard(canvas, player) {
-    const W = 900, H = 520;
+  const P1_RANKING_DEFS = [
+    { key: "weeklyUserDamages", label: "دامج الأسبوع", icon: "🔥", fmtType: "short" },
+    { key: "userDamages", label: "إجمالي الضرر", icon: "⚔️", fmtType: "short" },
+    { key: "userCasesOpened", label: "الصناديق المفتوحة", icon: "💼", fmtType: "int" },
+    { key: "userWealth", label: "الثروة الكلية", icon: "💰", fmtType: "short" },
+    { key: "userLevel", label: "الخبرة (XP)", icon: "✨", fmtType: "short" },
+    { key: "userSkinsOwned", label: "السكنات المملوكة", icon: "🎨", fmtType: "int" },
+    { key: "userMilestoneTiers", label: "مستويات الإنجازات", icon: "🏆", fmtType: "int" },
+    { key: "userMissionsClaimed", label: "المهام المكتملة", icon: "📜", fmtType: "int" },
+    { key: "userBounty", label: "أرباح الباونتي", icon: "🎯", fmtType: "short" },
+    { key: "userMercenaryEarnings", label: "أرباح المرتزقة", icon: "📝", fmtType: "short" },
+    { key: "userTerrain", label: "المساحة / التضاريس", icon: "⛰️", fmtType: "int" },
+    { key: "userSubscribers", label: "المتابعون", icon: "📡", fmtType: "int" },
+    { key: "userReferrals", label: "الدعوات", icon: "🤝", fmtType: "int" },
+    { key: "userPremiumMonths", label: "أشهر البريميوم", icon: "👑", fmtType: "int" },
+    { key: "userWelcomeGifts", label: "هدايا الترحيب", icon: "🎁", fmtType: "int" },
+  ];
+
+  const P1_TIER_AR = {
+    legend: "أسطوري", mythic: "خرافي", grandmaster: "غراند ماستر",
+    master: "ماستر", diamond: "ماسي", platinum: "بلاتيني",
+    gold: "ذهبي", silver: "فضي", bronze: "برونزي", iron: "حديدي",
+  };
+  const P1_TIER_SCORE = { legend: 7, mythic: 7, grandmaster: 6, master: 5, diamond: 4, platinum: 3, gold: 2, silver: 1, bronze: 0, iron: -1 };
+  const P1_SLOT_AR = { weapon: "السلاح", helmet: "الخوذة", chest: "الدرع", gloves: "القفازات", pants: "البنطال", boots: "الحذاء" };
+
+  const P1_LOADOUT_PRESETS = {
+    rifle: { label: "Rifle Max + T5", attack: 165, critChance: 28, critDamage: 145, precision: 68, armor: 18, dodge: 12 },
+    sniper: { label: "Sniper Max + T5 Crit", attack: 215, critChance: 42, critDamage: 185, precision: 82, armor: 16, dodge: 14 },
+    tank: { label: "Tank + T5 Legendary", attack: 190, critChance: 26, critDamage: 155, precision: 72, armor: 46, dodge: 20 },
+    jet: { label: "Jet Max + T6 Mythic", attack: 320, critChance: 55, critDamage: 220, precision: 94, armor: 58, dodge: 32 },
+  };
+
+  function extractRankingsFromObj(player) {
+    if (Array.isArray(player.allRankings) && player.allRankings.length) return player.allRankings;
+    const rk = player.rankings || {};
+    const out = [];
+    for (const def of P1_RANKING_DEFS) {
+      const r = rk[def.key];
+      if (!r || typeof r !== "object") continue;
+      out.push({
+        key: def.key,
+        label: def.label,
+        icon: def.icon,
+        value: Number(r.value ?? 0),
+        rank: typeof r.rank === "number" ? r.rank : null,
+        tier: typeof r.tier === "string" ? r.tier.toLowerCase() : "",
+        format: def.fmtType,
+      });
+    }
+    return out;
+  }
+
+  function normalizeGearObj(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (Array.isArray(raw.items)) return raw;
+    const slots = ["weapon", "helmet", "chest", "gloves", "pants", "boots"];
+    const items = [];
+    for (const slot of slots) {
+      const it = raw[slot];
+      if (!it || typeof it !== "object") continue;
+      items.push({
+        slot,
+        code: String(it.code || slot),
+        rarity: String(it.rarity || ""),
+        state: typeof it.state === "number" ? it.state : null,
+        maxState: typeof it.maxState === "number" ? it.maxState : null,
+        skills: it.skills && typeof it.skills === "object" ? it.skills : {},
+      });
+    }
+    return { ammo: typeof raw.ammo === "string" ? raw.ammo : null, items };
+  }
+
+  async function drawPlayerCard(canvas, player, opts = {}) {
+    const ratio = opts.ratio || "wide"; // wide (16:9-ish) | square (1:1) | story (9:16)
+    const theme = opts.theme || "emerald"; // emerald | gold | light
+    const isLight = theme === "light";
+    const isGold = theme === "gold";
+
+    let W = 900, H = 560;
+    if (ratio === "square") { W = 820; H = 820; }
+    else if (ratio === "story") { W = 640; H = 1040; }
+
     const dpr = 2;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
 
+    // Background
     const bg = ctx.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, "#081812");
-    bg.addColorStop(0.55, "#0f2c22");
-    bg.addColorStop(1, "#091510");
+    if (isLight) {
+      bg.addColorStop(0, "#f8faf9");
+      bg.addColorStop(1, "#e6efe9");
+    } else if (isGold) {
+      bg.addColorStop(0, "#171308");
+      bg.addColorStop(0.55, "#261e0c");
+      bg.addColorStop(1, "#120f06");
+    } else {
+      bg.addColorStop(0, "#081812");
+      bg.addColorStop(0.55, "#0f2c22");
+      bg.addColorStop(1, "#091510");
+    }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    const glow = ctx.createRadialGradient(760, 90, 10, 760, 90, 320);
-    glow.addColorStop(0, "rgba(212, 165, 58, 0.24)");
-    glow.addColorStop(1, "rgba(212, 165, 58, 0)");
+    const primaryText = isLight ? "#0f172a" : "#ffffff";
+    const mutedText = isLight ? "#475569" : "#9eb5aa";
+    const accentGold = isLight ? "#b45309" : "#f0c65f";
+    const cardBg = isLight ? "rgba(255,255,255,0.9)" : isGold ? "rgba(38,29,12,0.82)" : "rgba(17,36,29,0.85)";
+    const borderCol = isLight ? "rgba(21,128,61,0.38)" : isGold ? "rgba(240,198,95,0.62)" : "rgba(212,165,58,0.52)";
+
+    const glow = ctx.createRadialGradient(W - 140, 100, 10, W - 140, 100, 320);
+    glow.addColorStop(0, isLight ? "rgba(21,128,61,0.12)" : "rgba(212,165,58,0.24)");
+    glow.addColorStop(1, "rgba(212,165,58,0)");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.strokeStyle = "rgba(212, 165, 58, 0.55)";
+    ctx.strokeStyle = borderCol;
     ctx.lineWidth = 2.5;
     roundRect(ctx, 18, 18, W - 36, H - 36, 22);
     ctx.stroke();
 
-    ctx.save();
-    roundRect(ctx, 40, 34, 170, 8, 4);
-    ctx.clip();
-    ctx.fillStyle = "#ce1126"; ctx.fillRect(40, 34, 57, 8);
-    ctx.fillStyle = "#ffffff"; ctx.fillRect(97, 34, 56, 8);
-    ctx.fillStyle = "#000000"; ctx.fillRect(153, 34, 57, 8);
-    ctx.restore();
-
+    const cc = String(player.countryCode || "iq").toLowerCase();
     ctx.direction = "ltr";
     ctx.textAlign = "left";
-    ctx.fillStyle = "#f0c65f";
-    ctx.font = "800 18px Cairo, sans-serif";
-    ctx.fillText("7AYAWI · IRAQ WARERA", 42, 68);
-    ctx.fillStyle = "rgba(238,245,241,0.65)";
-    ctx.font = "600 13px Cairo, sans-serif";
-    ctx.fillText("P.A.S.T.A. ALLIANCE · LIVE DATA", 42, 90);
+    ctx.fillStyle = accentGold;
+    ctx.font = "800 17px Cairo, sans-serif";
+    ctx.fillText("7AYAWI · IRAQ WARERA", 40, 58);
+    ctx.fillStyle = isLight ? "rgba(15,23,42,0.6)" : "rgba(238,245,241,0.62)";
+    ctx.font = "600 12px Cairo, sans-serif";
+    ctx.fillText("P.A.S.T.A. ALLIANCE · LIVE DATA", 40, 78);
 
     const [avatar, flag] = await Promise.all([
       loadImage(player.avatarUrl ? proxyImg(player.avatarUrl) : ""),
-      loadImage(proxyImg("https://flagcdn.com/w80/iq.png")),
+      loadImage(proxyImg(`https://flagcdn.com/w80/${cc}.png`)),
     ]);
 
-    const avX = W - 110, avY = 135, avR = 54;
+    const avR = ratio === "story" ? 58 : 54;
+    const avX = ratio === "story" ? W / 2 : W - 104;
+    const avY = ratio === "story" ? 168 : 132;
     ctx.save();
     ctx.beginPath();
     ctx.arc(avX, avY, avR + 4, 0, Math.PI * 2);
-    ctx.fillStyle = "#d4a53a";
+    ctx.fillStyle = accentGold;
     ctx.fill();
     ctx.beginPath();
     ctx.arc(avX, avY, avR, 0, Math.PI * 2);
@@ -1521,126 +1614,464 @@
 
     if (flag) {
       ctx.save();
-      roundRect(ctx, avX - 66, avY + 26, 36, 24, 5);
+      roundRect(ctx, avX - 60, avY + 26, 36, 24, 5);
       ctx.clip();
-      ctx.drawImage(flag, avX - 66, avY + 26, 36, 24);
+      ctx.drawImage(flag, avX - 60, avY + 26, 36, 24);
       ctx.restore();
     }
 
     ctx.direction = "rtl";
-    ctx.textAlign = "right";
+    ctx.textAlign = ratio === "story" ? "center" : "right";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "800 38px Cairo, sans-serif";
-    ctx.fillText(player.username || "لاعب عراقي", W - 185, 130);
+    ctx.fillStyle = primaryText;
+    ctx.font = "800 36px Cairo, sans-serif";
+    const textX = ratio === "story" ? W / 2 : W - 178;
+    const nameY = ratio === "story" ? 270 : 126;
+    ctx.fillText(player.username || "لاعب", textX, nameY);
 
     const statusLabel = player.pillStatus === "buffed"
-      ? `💊 مفعّل Buff (+${player.buffsPct}%)`
+      ? `💊 Buff +${player.buffsPct}%`
       : player.pillStatus === "debuffed"
-        ? `⚠ إرهاق Debuff (-${player.debuffsPct}%)`
-        : player.isActive ? "🟢 متصل الآن" : "⚪ مواطن عراقي";
+        ? `⚠ Debuff -${player.debuffsPct}%`
+        : player.isActive ? "🟢 متصل الآن" : "⚪ لاعب WarEra";
 
-    ctx.fillStyle = "#f0c65f";
-    ctx.font = "700 18px Cairo, sans-serif";
-    ctx.fillText(`المستوى ${player.level ?? 0}  ·  ${player.muName || (player.muId ? "منضم لوحدة عسكرية" : "بدون وحدة")}  ·  ${statusLabel}`, W - 185, 166);
+    ctx.fillStyle = accentGold;
+    ctx.font = "700 17px Cairo, sans-serif";
+    const agePart = player.daysPlayed ? ` · ${fmt(player.daysPlayed)} يوم` : "";
+    const presPart = player.prestigeLevel ? ` (P${player.prestigeLevel})` : "";
+    ctx.fillText(`المستوى ${player.level ?? 0}${presPart}${agePart} · ${statusLabel}`, textX, nameY + 34);
+
+    const atkVal = Number(player.attackTotal ?? player.skills?.attack?.total ?? 0);
+    const critVal = Number(player.critChance ?? player.skills?.criticalChance?.total ?? 0);
+    const armVal = Number(player.armor ?? player.skills?.armor?.total ?? 0);
+    const wkRank = player.rankings?.weeklyDmgRank ?? player.rankings?.weeklyUserDamages?.rank;
+    const caseRank = player.rankings?.userCasesOpened?.rank;
 
     const stats = [
-      { label: "دامج الأسبوع", val: fmtShort(player.weeklyDmg ?? player.rankings?.weeklyUserDamages?.value ?? 0), accent: "#f0c65f" },
-      { label: "إجمالي الضرر", val: fmtShort(player.totalDmg ?? player.stats?.damagesCount ?? 0), accent: "#4ade80" },
-      { label: "الثروة", val: fmtShort(player.wealth ?? player.rankings?.userWealth?.value ?? 0), accent: "#7dd3fc" },
-      { label: "قوة الهجوم", val: fmt(player.attackTotal ?? player.skills?.attack?.total ?? 0), accent: "#fb923c" },
-      { label: "الحرجة / الدرع", val: `${player.critChance ?? 0}% / ${player.armor ?? 0}%`, accent: "#c084fc" },
-      { label: "صناديق / باونتي", val: `${fmt(player.casesOpened ?? player.rankings?.userCasesOpened?.value ?? 0)} / ${fmtShort(player.bountyValue ?? player.rankings?.userBounty?.value ?? 0)}`, accent: "#eef5f1" },
+      { label: wkRank ? `دامج الأسبوع (#${fmt(wkRank)})` : "دامج الأسبوع", val: fmtShort(player.weeklyDmg ?? player.rankings?.weeklyUserDamages?.value ?? 0), accent: accentGold },
+      { label: "إجمالي الضرر", val: fmtShort(player.totalDmg ?? player.stats?.damagesCount ?? player.rankings?.userDamages?.value ?? 0), accent: isLight ? "#15803d" : "#4ade80" },
+      { label: "الثروة", val: fmtShort(player.wealth ?? player.rankings?.userWealth?.value ?? 0), accent: isLight ? "#0369a1" : "#7dd3fc" },
+      { label: "قوة الهجوم", val: atkVal > 0 ? fmt(atkVal) : "—", accent: isLight ? "#c2410c" : "#fb923c" },
+      { label: "الحرجة / الدرع", val: (critVal > 0 || armVal > 0) ? `${Math.round(critVal)}% / ${Math.round(armVal)}%` : "—", accent: isLight ? "#7e22ce" : "#c084fc" },
+      { label: caseRank ? `صناديق (#${fmt(caseRank)}) / باونتي` : "صناديق / باونتي", val: `${fmt(player.casesOpened ?? player.rankings?.userCasesOpened?.value ?? 0)} / ${fmtShort(player.bountyValue ?? player.rankings?.userBounty?.value ?? 0)}`, accent: primaryText },
     ];
 
-    const startX = 46, startY = 228, gap = 16;
-    const cardW = (W - startX * 2 - gap * 2) / 3;
-    const cardH = 98;
+    const startX = 44, gap = 14;
+    const cols = ratio === "story" ? 2 : 3;
+    const startY = ratio === "story" ? 344 : 220;
+    const cardW = (W - startX * 2 - gap * (cols - 1)) / cols;
+    const cardH = ratio === "story" ? 112 : 98;
+
     stats.forEach((st, idx) => {
-      const col = 2 - (idx % 3);
-      const row = Math.floor(idx / 3);
+      const col = (cols - 1) - (idx % cols);
+      const row = Math.floor(idx / cols);
       const x = startX + col * (cardW + gap);
       const y = startY + row * (cardH + gap);
-      ctx.fillStyle = "rgba(17, 36, 29, 0.85)";
+      ctx.fillStyle = cardBg;
       roundRect(ctx, x, y, cardW, cardH, 16);
       ctx.fill();
-      ctx.strokeStyle = "rgba(212, 165, 58, 0.22)";
+      ctx.strokeStyle = isLight ? "rgba(15,23,42,0.1)" : "rgba(212,165,58,0.24)";
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
       ctx.direction = "rtl";
       ctx.textAlign = "right";
-      ctx.fillStyle = "#9eb5aa";
-      ctx.font = "600 15px Cairo, sans-serif";
-      ctx.fillText(st.label, x + cardW - 18, y + 32);
+      ctx.fillStyle = mutedText;
+      ctx.font = "600 14px Cairo, sans-serif";
+      ctx.fillText(st.label, x + cardW - 16, y + 32);
 
       ctx.direction = "ltr";
       ctx.textAlign = "right";
       ctx.fillStyle = st.accent;
-      ctx.font = "800 28px IBM Plex Mono, Cairo, monospace";
-      ctx.fillText(st.val, x + cardW - 18, y + 74);
+      ctx.font = "800 26px IBM Plex Mono, Cairo, monospace";
+      ctx.fillText(st.val, x + cardW - 16, y + 72);
     });
 
-    ctx.fillStyle = "rgba(255,255,255,0.52)";
+    // Top live rank badges strip on card
+    const ranks = extractRankingsFromObj(player)
+      .filter((r) => r.rank != null && r.rank > 0)
+      .sort((a, b) => (P1_TIER_SCORE[b.tier] ?? -2) - (P1_TIER_SCORE[a.tier] ?? -2) || a.rank - b.rank)
+      .slice(0, ratio === "story" ? 6 : 5);
+
+    const badgeY = startY + Math.ceil(stats.length / cols) * (cardH + gap) + 18;
+    if (ranks.length) {
+      ctx.direction = "rtl";
+      ctx.textAlign = "right";
+      ctx.fillStyle = mutedText;
+      ctx.font = "700 14px Cairo, sans-serif";
+      ctx.fillText("أبرز التصنيفات الحية من WarEra:", W - 46, badgeY);
+
+      const chipCols = ratio === "story" ? 2 : ranks.length;
+      const chipGap = 10;
+      const chipW = (W - 92 - chipGap * (chipCols - 1)) / chipCols;
+      ranks.forEach((rb, i) => {
+        const c = (chipCols - 1) - (i % chipCols);
+        const r = Math.floor(i / chipCols);
+        const bx = 46 + c * (chipW + chipGap);
+        const by = badgeY + 14 + r * 54;
+        ctx.fillStyle = cardBg;
+        roundRect(ctx, bx, by, chipW, 44, 11);
+        ctx.fill();
+        ctx.strokeStyle = rb.tier === "master" ? "#c084fc" : rb.tier === "diamond" ? "#38bdf8" : accentGold;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.direction = "rtl";
+        ctx.textAlign = "center";
+        ctx.fillStyle = primaryText;
+        ctx.font = "700 12px Cairo, sans-serif";
+        ctx.fillText(`${rb.icon} #${rb.rank} · ${P1_TIER_AR[rb.tier] || rb.tier || ""}`, bx + chipW / 2, by + 27);
+      });
+    }
+
+    ctx.fillStyle = isLight ? "rgba(15,23,42,0.5)" : "rgba(255,255,255,0.5)";
     ctx.direction = "rtl";
     ctx.textAlign = "right";
-    ctx.font = "600 14px Cairo, sans-serif";
-    ctx.fillText("تم التوليد من موقع العراق (7ayawi)", W - 46, H - 40);
+    ctx.font = "600 13px Cairo, sans-serif";
+    ctx.fillText("تم التوليد من موقع العراق (7ayawi) — بيانات حية", W - 46, H - 36);
     ctx.direction = "ltr";
     ctx.textAlign = "left";
-    ctx.fillText(new Date().toLocaleDateString("en-GB"), 46, H - 40);
+    ctx.fillText(new Date().toLocaleDateString("en-GB"), 46, H - 36);
   }
 
-  function openCardModal(player) {
+  function openCardModal(player, initialTab = "card") {
     if (!player) return;
     document.getElementById("p1-card-modal")?.remove();
+
+    const pData = { ...player };
+    let activeTab = initialTab; // card | rankings | compare
+    let cardRatio = "wide";
+    let cardTheme = "emerald";
+    let selectedRankKey = null;
+    let selectedPreset = "jet";
+    let hydrating = false;
+
     const wrap = document.createElement("div");
     wrap.id = "p1-card-modal";
     wrap.className = "p1-modal-backdrop";
-    wrap.innerHTML = `
-      <div class="p1-modal">
-        <div class="p1-modal-head">
-          <h3 style="margin:0;font-size:1.05rem">🖼 بطاقة اللاعب الجاهزة لديسكورد — ${esc(player.username)}</h3>
-          <button class="p1-btn xs" id="p1-card-close">✕ إغلاق</button>
-        </div>
-        <div class="p1-card-canvas-wrap">
-          <canvas id="p1-card-canvas"></canvas>
-        </div>
-        <div class="p1-modal-actions">
-          <button class="p1-btn gold" id="p1-card-copy">📋 نسخ الصورة لديسكورد</button>
-          <button class="p1-btn primary" id="p1-card-dl">⬇ تحميل PNG</button>
-        </div>
-      </div>`;
     document.body.appendChild(wrap);
 
-    const canvas = document.getElementById("p1-card-canvas");
-    drawPlayerCard(canvas, player);
-
     const close = () => wrap.remove();
-    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
-    document.getElementById("p1-card-close").addEventListener("click", close);
 
-    document.getElementById("p1-card-dl").addEventListener("click", () => {
-      const a = document.createElement("a");
-      a.download = `7ayawi-${(player.username || "player").replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
-      a.href = canvas.toDataURL("image/png");
-      a.click();
-      toast("تم تحميل البطاقة بصيغة PNG!");
-    });
+    function renderModalBody() {
+      const ranks = extractRankingsFromObj(pData);
+      const gear = normalizeGearObj(pData.equipment);
+      const preset = P1_LOADOUT_PRESETS[selectedPreset] || P1_LOADOUT_PRESETS.jet;
 
-    document.getElementById("p1-card-copy").addEventListener("click", async () => {
-      try {
-        const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
-        if (blob && window.ClipboardItem) {
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-          toast("تم نسخ الصورة! الصقها مباشرة في ديسكورد (Ctrl+V)");
-          return;
-        }
-        toast("متصفحك لا يدعم نسخ الصور مباشرة — استخدم زر التحميل PNG.");
-      } catch {
-        toast("تعذّر نسخ الصورة تلقائياً — استخدم زر تحميل PNG.");
+      const curAtk = Math.round(Number(pData.attackTotal ?? pData.skills?.attack?.total ?? 0));
+      const curCrit = Math.round(Number(pData.critChance ?? pData.skills?.criticalChance?.total ?? 0));
+      const curCritDmg = Math.round(Number(pData.critDamage ?? pData.skills?.criticalDamages?.total ?? 0));
+      const curPrec = Math.round(Number(pData.precision ?? pData.skills?.precision?.total ?? 0));
+      const curArmor = Math.round(Number(pData.armor ?? pData.skills?.armor?.total ?? 0));
+      const curDodge = Math.round(Number(pData.dodge ?? pData.skills?.dodge?.total ?? 0));
+
+      const calcExpHit = (a, c, cd) => Math.round(a * (1 + (c / 100) * (cd / 100)));
+      const curExp = calcExpHit(curAtk, curCrit, curCritDmg);
+      const preExp = calcExpHit(preset.attack, preset.critChance, preset.critDamage);
+
+      const cmpRow = (label, a, b, suffix = "") => {
+        const diff = a - b;
+        const pct = b > 0 ? ` (${diff >= 0 ? "+" : ""}${Math.round((diff / b) * 100)}%)` : "";
+        return `<tr><td>${label}</td><td class="mono">${fmt(b)}${suffix}</td><td class="mono">${fmt(a)}${suffix}</td><td class="mono ${diff >= 0 ? "p1-delta-pos" : "p1-delta-neg"}">${diff >= 0 ? "+" : ""}${fmt(diff)}${suffix}${pct}</td></tr>`;
+      };
+
+      const selectedRank = ranks.find((r) => r.key === selectedRankKey) || ranks[0] || null;
+      const fmtVal = (r) => r.format === "short" ? fmtShort(r.value) : fmt(r.value);
+
+      wrap.innerHTML = `
+        <div class="p1-modal p1-modal-wide">
+          <div class="p1-modal-head">
+            <h3 style="margin:0;font-size:1.05rem">👤 ملف اللاعب واستوديو البطاقات — ${esc(pData.username)}</h3>
+            <button class="p1-btn xs" id="p1-card-close">✕ إغلاق</button>
+          </div>
+
+          ${hydrating ? `<div class="p1-hydrate-banner">⏳ جاري استيراد جميع الرانكات الـ 15 والعتاد والمهارات الحية مباشرة من WarEra...</div>` : ""}
+
+          <div class="p1-profile-tabs" role="tablist">
+            <button type="button" class="p1-profile-tab ${activeTab === "card" ? "active" : ""}" data-prof-tab="card">🖼 بطاقة PNG (استوديو)</button>
+            <button type="button" class="p1-profile-tab ${activeTab === "rankings" ? "active" : ""}" data-prof-tab="rankings">🏅 جميع الرانكات والعتاد (${ranks.length})</button>
+            <button type="button" class="p1-profile-tab ${activeTab === "compare" ? "active" : ""}" data-prof-tab="compare">⚔️ مقارنة العتاد والبناء</button>
+          </div>
+
+          ${activeTab === "card" ? `
+            <div class="p1-studio-bar">
+              <div class="p1-studio-group">
+                <span class="p1-studio-label">المقاس:</span>
+                <button type="button" class="p1-chip ${cardRatio === "wide" ? "active" : ""}" data-card-ratio="wide">16:9 عريض</button>
+                <button type="button" class="p1-chip ${cardRatio === "square" ? "active" : ""}" data-card-ratio="square">1:1 مربع</button>
+                <button type="button" class="p1-chip ${cardRatio === "story" ? "active" : ""}" data-card-ratio="story">9:16 ستوري</button>
+              </div>
+              <div class="p1-studio-group">
+                <span class="p1-studio-label">المظهر:</span>
+                <button type="button" class="p1-chip ${cardTheme === "emerald" ? "active" : ""}" data-card-theme="emerald">زمردي</button>
+                <button type="button" class="p1-chip ${cardTheme === "gold" ? "active" : ""}" data-card-theme="gold">ذهبي نخبوي</button>
+                <button type="button" class="p1-chip ${cardTheme === "light" ? "active" : ""}" data-card-theme="light">فاتح</button>
+              </div>
+            </div>
+            <div class="p1-card-canvas-wrap p1-studio-canvas-wrap">
+              <canvas id="p1-card-canvas"></canvas>
+            </div>
+            <div class="p1-modal-actions">
+              <button class="p1-btn gold" id="p1-card-copy">📋 نسخ الصورة لديسكورد</button>
+              <button class="p1-btn primary" id="p1-card-dl">⬇ تحميل PNG</button>
+            </div>
+          ` : ""}
+
+          ${activeTab === "rankings" ? `
+            <div class="p1-rank-summary">
+              <div class="p1-rank-sum-card"><span>المستوى والبرستيج</span><strong class="mono gold-text">L${fmt(pData.level ?? 0)}${pData.prestigeLevel ? ` · P${pData.prestigeLevel}` : ""}</strong></div>
+              <div class="p1-rank-sum-card"><span>عمر الحساب</span><strong class="mono">${pData.daysPlayed ? `${fmt(pData.daysPlayed)} يوم` : "—"}</strong></div>
+              <div class="p1-rank-sum-card"><span>الرتبة العسكرية</span><strong class="mono">${fmt(pData.militaryRank ?? 0)}</strong></div>
+              <div class="p1-rank-sum-card"><span>عدد التصنيفات الحية</span><strong class="mono emerald-text">${ranks.length}</strong></div>
+            </div>
+
+            ${selectedRank ? `
+              <div class="p1-rank-detail-bar tier-${esc(selectedRank.tier || "gold")}">
+                <span>${esc(selectedRank.icon)} <strong>${esc(selectedRank.label)}</strong> — القيمة: <strong class="mono">${fmtVal(selectedRank)}</strong></span>
+                <span class="mono"><strong>${selectedRank.rank ? `#${fmt(selectedRank.rank)}` : "—"}</strong> ${P1_TIER_AR[selectedRank.tier] ? `· ${P1_TIER_AR[selectedRank.tier]}` : ""}</span>
+              </div>
+            ` : ""}
+
+            <div class="p1-ranks-grid">
+              ${ranks.length ? ranks.map((r) => `
+                <button type="button" class="p1-rank-badge-card tier-${esc(r.tier || "")} ${selectedRank && selectedRank.key === r.key ? "selected" : ""}" data-select-rank="${esc(r.key)}">
+                  <div class="p1-rb-head"><span>${esc(r.label)}</span><span>${esc(r.icon)}</span></div>
+                  <div class="p1-rb-val mono">${fmtVal(r)}</div>
+                  <div class="p1-rb-foot mono">
+                    <span>${r.rank ? `#${fmt(r.rank)}` : "غير مصنف"}</span>
+                    <span>${esc(P1_TIER_AR[r.tier] || r.tier || "")}</span>
+                  </div>
+                </button>
+              `).join("") : `<div style="color:var(--text-muted);font-size:0.84rem;grid-column:1/-1">لم يتم العثور على تصنيفات لهذا اللاعب بعد.</div>`}
+            </div>
+
+            <h4 style="margin:6px 0 8px;font-size:0.9rem">🛡️ العتاد الحالي المستورد من WarEra</h4>
+            <div class="p1-gear-strip">
+              ${(() => {
+                const TIER_COLORS = { 1: "#cbd5e1", 2: "#4ade80", 3: "#38bdf8", 4: "#c084fc", 5: "#fbbf24", 6: "#f472b6" };
+                const getTier = (code, rarity) => {
+                  const r = String(rarity || "").toLowerCase();
+                  if (r === "mythic") return 6;
+                  if (r === "legendary") return 5;
+                  if (r === "epic") return 4;
+                  if (r === "rare") return 3;
+                  if (r === "uncommon") return 2;
+                  const c = String(code || "").toLowerCase();
+                  const m = c.match(/(\d+)$/);
+                  if (m) return Math.min(6, Math.max(1, Number(m[1])));
+                  if (c.includes("jet") || c.includes("heavyammo")) return 6;
+                  if (c.includes("tank")) return 5;
+                  if (c.includes("sniper")) return 4;
+                  if (c.includes("rifle") || c === "ammo") return 3;
+                  if (c.includes("gun")) return 2;
+                  return 1;
+                };
+                const getIconSvg = (slot, code, color) => {
+                  const s = String(slot || "").toLowerCase();
+                  const c = String(code || "").toLowerCase();
+                  const attrs = `width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"`;
+                  if (s === "ammo" || c.includes("ammo")) {
+                    return `<svg ${attrs}><path d="M8 21h8M9 21v-8l1-3h4l1 3v8M10 10V7l2-4 2 4v3"/><path d="M12 13v5" opacity="0.7"/></svg>`;
+                  }
+                  if (c.includes("tank")) {
+                    return `<svg ${attrs}><path d="M3 16h18v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3z"/><path d="M6 16l2-5h7l2 5"/><path d="M13 13h8"/><circle cx="7" cy="18.5" r="0.6" fill="${color}"/><circle cx="12" cy="18.5" r="0.6" fill="${color}"/><circle cx="17" cy="18.5" r="0.6" fill="${color}"/></svg>`;
+                  }
+                  if (c.includes("jet")) {
+                    return `<svg ${attrs}><path d="M12 2l2.5 7L21 13l-1 2-6-1.5V19l2.5 2-.5 1.5L12 21l-4 1.5L7.5 21 10 19v-5.5L4 15l-1-2 6.5-4L12 2z"/></svg>`;
+                  }
+                  if (c.includes("knife")) {
+                    return `<svg ${attrs}><path d="M19 3l-9 9M10 12l-5 5 2 2 5-5M19 3c-2 6-5 9-9 9"/></svg>`;
+                  }
+                  if (s === "weapon" || c.includes("gun") || c.includes("rifle") || c.includes("sniper")) {
+                    return `<svg ${attrs}><path d="M3 10h13l3-2h2v3h-2l-1 2h-6l-2 6H7l1.5-6H3v-3z"/><path d="M13 10V7h4" opacity="0.75"/></svg>`;
+                  }
+                  if (s === "helmet" || c.includes("helmet")) {
+                    return `<svg ${attrs}><path d="M4 13a8 8 0 0 1 16 0v3H4v-3z"/><path d="M4 16l2 3h12l2-3"/><path d="M9 12h6v2H9z"/></svg>`;
+                  }
+                  if (s === "chest" || c.includes("chest")) {
+                    return `<svg ${attrs}><path d="M6 4l4-1 2 2 2-2 4 1 3 4-3 2v10H6V10L3 8l3-4z"/><path d="M9 11h6M12 11v6" opacity="0.7"/></svg>`;
+                  }
+                  if (s === "gloves" || c.includes("glove")) {
+                    return `<svg ${attrs}><path d="M7 11V6a1 1 0 0 1 2 0v4M9 10V5a1 1 0 0 1 2 0v5M11 10V6a1 1 0 0 1 2 0v4M13 10V8a1 1 0 0 1 2 0v6l1.5-1.5a1 1 0 0 1 1.5 1.3L16 19H8l-2-5V11a1 1 0 0 1 1-1z"/></svg>`;
+                  }
+                  if (s === "pants" || c.includes("pant")) {
+                    return `<svg ${attrs}><path d="M6 3h12l1 18h-5l-2-10-2 10H5L6 3z"/><path d="M6 7h12" opacity="0.7"/></svg>`;
+                  }
+                  if (s === "boots" || c.includes("boot")) {
+                    return `<svg ${attrs}><path d="M7 4h6v8l5 2a2 2 0 0 1 1 2v3H5v-3l2-1V4z"/><path d="M5 17h14" opacity="0.7"/></svg>`;
+                  }
+                  return `<svg ${attrs}><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z"/></svg>`;
+                };
+
+                const parts = [];
+                if (gear?.ammo) {
+                  const t = getTier(gear.ammo, "");
+                  const col = TIER_COLORS[t] || TIER_COLORS[1];
+                  parts.push(`
+                    <div class="p1-gear-slot tier-${t}">
+                      <div class="p1-gear-top">
+                        <span class="p1-gear-icon" style="border-color:${col}55">${getIconSvg("ammo", gear.ammo, col)}</span>
+                        <div style="min-width:0">
+                          <div class="gs-name">الذخيرة</div>
+                          <div class="gs-item" style="color:${col}">${esc(gear.ammo)}</div>
+                        </div>
+                      </div>
+                    </div>`);
+                }
+                if (gear?.items?.length) {
+                  for (const it of gear.items) {
+                    const t = getTier(it.code, it.rarity);
+                    const col = TIER_COLORS[t] || TIER_COLORS[1];
+                    const rarCls = it.rarity ? `rarity-${esc(String(it.rarity).toLowerCase())}` : "";
+                    const bonuses = Object.entries(it.skills || {}).map(([k, v]) => `${k}: +${v}`).join(" · ");
+                    const hasDur = it.state != null && it.maxState;
+                    const pct = hasDur ? Math.max(0, Math.min(100, Math.round((Number(it.state) / Number(it.maxState)) * 100))) : 0;
+                    const durCls = pct < 35 ? "low" : pct < 60 ? "mid" : "";
+                    parts.push(`
+                      <div class="p1-gear-slot tier-${t} ${rarCls}">
+                        <div class="p1-gear-top">
+                          <span class="p1-gear-icon" style="border-color:${col}66">${getIconSvg(it.slot, it.code, col)}</span>
+                          <div style="min-width:0">
+                            <div class="gs-name">${esc(P1_SLOT_AR[it.slot] || it.slot)}${it.rarity ? ` · ${esc(it.rarity)}` : ` · T${t}`}</div>
+                            <div class="gs-item" style="color:${col}">${esc(it.code)}</div>
+                          </div>
+                        </div>
+                        ${bonuses ? `<div class="gs-bonus mono">${esc(bonuses)}</div>` : ""}
+                        ${hasDur ? `
+                          <div class="gs-name mono" style="display:flex;justify-content:space-between"><span>الحالة</span><span>${it.state}/${it.maxState} (${pct}%)</span></div>
+                          <div class="p1-dur-bar"><div class="p1-dur-fill ${durCls}" style="width:${pct}%"></div></div>
+                        ` : ""}
+                      </div>`);
+                  }
+                }
+                return parts.length ? parts.join("") : `<div style="color:var(--text-muted);font-size:0.8rem;grid-column:1/-1">لا يوجد عتاد مجهّز حالياً أو لم يُستورد بعد.</div>`;
+              })()}
+            </div>
+          ` : ""}
+
+          ${activeTab === "compare" ? `
+            <div class="p1-chip-row">
+              ${Object.entries(P1_LOADOUT_PRESETS).map(([k, pr]) => `
+                <button type="button" class="p1-chip ${selectedPreset === k ? "active" : ""}" data-preset-key="${esc(k)}">${esc(pr.label)}</button>
+              `).join("")}
+            </div>
+            <p class="muted" style="font-size:0.78rem;margin:0 0 8px">مقارنة مباشرة بين إحصائيات اللاعب الحالية المستوردة من اللعبة مقابل طقم <strong>${esc(preset.label)}</strong>:</p>
+            <table class="p1-cmp-table">
+              <thead><tr><th>المعيار</th><th>العتاد الحالي</th><th>${esc(preset.label)}</th><th>الفرق (المكسب)</th></tr></thead>
+              <tbody>
+                ${cmpRow("الهجوم الكلي (Attack)", preset.attack, curAtk)}
+                ${cmpRow("الضربة المتوقعة", preExp, curExp)}
+                ${cmpRow("نسبة الحرجة (Crit %)", preset.critChance, curCrit, "%")}
+                ${cmpRow("مضاعف الحرجة", preset.critDamage, curCritDmg, "%")}
+                ${cmpRow("الدقة (Precision)", preset.precision, curPrec, "%")}
+                ${cmpRow("الدرع (Armor)", preset.armor, curArmor, "%")}
+                ${cmpRow("المراوغة (Dodge)", preset.dodge, curDodge, "%")}
+              </tbody>
+            </table>
+          ` : ""}
+        </div>`;
+
+      wrap.querySelector("#p1-card-close").addEventListener("click", close);
+      wrap.querySelectorAll("[data-prof-tab]").forEach((b) => b.addEventListener("click", () => { activeTab = b.dataset.profTab; renderModalBody(); }));
+      wrap.querySelectorAll("[data-card-ratio]").forEach((b) => b.addEventListener("click", () => { cardRatio = b.dataset.cardRatio; renderModalBody(); }));
+      wrap.querySelectorAll("[data-card-theme]").forEach((b) => b.addEventListener("click", () => { cardTheme = b.dataset.cardTheme; renderModalBody(); }));
+      wrap.querySelectorAll("[data-select-rank]").forEach((b) => b.addEventListener("click", () => { selectedRankKey = b.dataset.selectRank; renderModalBody(); }));
+      wrap.querySelectorAll("[data-preset-key]").forEach((b) => b.addEventListener("click", () => { selectedPreset = b.dataset.presetKey; renderModalBody(); }));
+
+      const canvas = wrap.querySelector("#p1-card-canvas");
+      if (canvas) {
+        drawPlayerCard(canvas, pData, { ratio: cardRatio, theme: cardTheme });
+        wrap.querySelector("#p1-card-dl")?.addEventListener("click", () => {
+          const a = document.createElement("a");
+          a.download = `7ayawi-${(pData.username || "player").replace(/[^a-zA-Z0-9_-]/g, "_")}-${cardRatio}.png`;
+          a.href = canvas.toDataURL("image/png");
+          a.click();
+          toast("تم تحميل البطاقة بصيغة PNG!");
+        });
+        wrap.querySelector("#p1-card-copy")?.addEventListener("click", async () => {
+          try {
+            const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+            if (blob && window.ClipboardItem) {
+              await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+              toast("تم نسخ الصورة! الصقها مباشرة في ديسكورد (Ctrl+V)");
+              return;
+            }
+            toast("متصفحك لا يدعم نسخ الصور مباشرة — استخدم زر التحميل PNG.");
+          } catch {
+            toast("تعذّر نسخ الصورة تلقائياً — استخدم زر تحميل PNG.");
+          }
+        });
       }
-    });
+    }
+
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    renderModalBody();
+
+    // Auto-hydrate live user stats, ALL 15 rankings, and live equipped gear so Attack/Crit/Armor/Cases are never 0!
+    const uid = pData._id || pData.userId;
+    if (uid && /^[a-f0-9]{24}$/i.test(String(uid))) {
+      hydrating = true;
+      renderModalBody();
+      Promise.all([
+        fetch(`/api/trpc/user.getUserLite?input=${encodeURIComponent(JSON.stringify({ userId: uid }))}`).then((r) => r.ok ? r.json() : null).catch(() => null),
+        pData.equipment ? Promise.resolve(null) : fetch(`/api/trpc/inventory.fetchCurrentEquipment?input=${encodeURIComponent(JSON.stringify({ userId: uid }))}`).then((r) => r.ok ? r.json() : null).catch(() => null),
+      ]).then(([uRes, eqRes]) => {
+        const u = uRes?.result?.data ?? uRes;
+        if (u && typeof u === "object" && u._id) {
+          pData.avatarUrl = u.avatarUrl || pData.avatarUrl;
+          pData.isActive = typeof u.isActive === "boolean" ? u.isActive : pData.isActive;
+          pData.level = Number(u?.leveling?.level ?? u?.level ?? pData.level ?? 0);
+          pData.prestigeLevel = Number(u?.leveling?.prestigeLevel ?? u?.prestigeLevel ?? pData.prestigeLevel ?? 0);
+          pData.militaryRank = Number(u?.militaryRank ?? pData.militaryRank ?? 0);
+          if (u.createdAt) {
+            const ts = Date.parse(u.createdAt);
+            if (Number.isFinite(ts) && ts > 0) pData.daysPlayed = Math.max(1, Math.floor((Date.now() - ts) / 86_400_000));
+          }
+          if (u.rankings && typeof u.rankings === "object") {
+            pData.rankings = { ...(pData.rankings || {}), ...u.rankings };
+            delete pData.allRankings; // force recompute from fresh live rankings
+            pData.weeklyDmg = Number(u.rankings?.weeklyUserDamages?.value ?? pData.weeklyDmg ?? 0);
+            pData.totalDmg = Number(u.rankings?.userDamages?.value ?? u.stats?.damagesCount ?? pData.totalDmg ?? 0);
+            pData.wealth = Number(u.rankings?.userWealth?.value ?? pData.wealth ?? 0);
+            pData.casesOpened = Number(u.rankings?.userCasesOpened?.value ?? pData.casesOpened ?? 0);
+            pData.bountyValue = Number(u.rankings?.userBounty?.value ?? pData.bountyValue ?? 0);
+          }
+          if (u.skills && typeof u.skills === "object") {
+            pData.skills = u.skills;
+            pData.attackTotal = Number(u.skills?.attack?.total ?? u.skills?.attack?.value ?? pData.attackTotal ?? 0);
+            pData.critChance = Number(u.skills?.criticalChance?.total ?? u.skills?.criticalChance?.value ?? pData.critChance ?? 0);
+            pData.critDamage = Number(u.skills?.criticalDamages?.total ?? u.skills?.criticalDamages?.value ?? pData.critDamage ?? 0);
+            pData.precision = Number(u.skills?.precision?.total ?? u.skills?.precision?.value ?? pData.precision ?? 0);
+            pData.armor = Number(u.skills?.armor?.total ?? u.skills?.armor?.value ?? pData.armor ?? 0);
+            pData.dodge = Number(u.skills?.dodge?.total ?? u.skills?.dodge?.value ?? pData.dodge ?? 0);
+          }
+        }
+        const eq = eqRes?.result?.data ?? eqRes;
+        if (eq && typeof eq === "object") {
+          pData.equipment = normalizeGearObj(eq);
+          // Add equipped weapon attack/crit bonuses if skills object wasn't returned by getUserLite
+          if (!pData.attackTotal && pData.equipment?.items?.length) {
+            let bonusAtk = 0, bonusCrit = 0, bonusArmor = 0, bonusDodge = 0, bonusPrec = 0;
+            for (const it of pData.equipment.items) {
+              const sk = it.skills || {};
+              bonusAtk += Number(sk.attack || 0);
+              bonusCrit += Number(sk.criticalChance || 0);
+              bonusArmor += Number(sk.armor || 0);
+              bonusDodge += Number(sk.dodge || 0);
+              bonusPrec += Number(sk.precision || 0);
+            }
+            if (bonusAtk > 0) pData.attackTotal = bonusAtk;
+            if (bonusCrit > 0) pData.critChance = bonusCrit;
+            if (bonusArmor > 0) pData.armor = bonusArmor;
+            if (bonusDodge > 0) pData.dodge = bonusDodge;
+            if (bonusPrec > 0) pData.precision = bonusPrec;
+          }
+        }
+      }).finally(() => {
+        hydrating = false;
+        if (document.body.contains(wrap)) renderModalBody();
+      });
+    }
   }
 
   /* ===================== DISCORD COPY BUILDERS ===================== */

@@ -736,6 +736,12 @@
     }
     const figs = state.featuredFigures?.figures || [];
 
+    const TIER_AR = {
+      legend: "أسطوري", mythic: "خرافي", grandmaster: "غراند ماستر",
+      master: "ماستر", diamond: "ماسي", platinum: "بلاتيني",
+      gold: "ذهبي", silver: "فضي", bronze: "برونزي", iron: "حديدي",
+    };
+
     const body = state.featuredLoading && !figs.length
       ? `<div class="panel" style="text-align:center;color:var(--text-muted);padding:24px">جاري استيراد بيانات وصورة الشخصية البارزة مباشرة من WarEra...</div>`
       : state.featuredErr && !figs.length
@@ -752,16 +758,22 @@
                 : f.isPresidentLive
                   ? `<span class="chip gold"><img src="${flagUrl(flagCode)}" class="flag-xs" alt="${esc(f.countryName)}" /> رئيسة ${esc(f.countryName)}</span>`
                   : `<span class="chip"><img src="${flagUrl(flagCode)}" class="flag-xs" alt="${esc(f.countryName)}" /> ${esc(f.countryName)}</span>`,
-            ].join("");
+              f.daysPlayed ? `<span class="chip">📅 ${fmt(f.daysPlayed)} يوم</span>` : "",
+              f.isPremium ? `<span class="chip gold">👑 بريميوم${f.premiumMonths ? ` (${fmt(f.premiumMonths)}ش)` : ""}</span>` : "",
+            ].filter(Boolean).join("");
 
             const stats = [
-              { label: "المستوى", val: f.level != null ? `${fmt(f.level)}${f.prestigeLevel ? ` · P${f.prestigeLevel}` : ""}` : "—", cls: "gold-text" },
-              { label: "الرتبة العسكرية", val: f.militaryRank != null ? fmt(f.militaryRank) : "—", cls: "" },
-              { label: "داميج الأسبوع", val: f.weeklyDmg != null ? fmtShort(f.weeklyDmg) : "—", sub: f.weeklyDmgRank ? `#${fmt(f.weeklyDmgRank)}` : "" },
-              { label: "الدامج الكلي", val: f.totalDmg != null ? fmtShort(f.totalDmg) : "—", sub: f.totalDmgRank ? `#${fmt(f.totalDmgRank)}` : "" },
-              { label: "الثروة", val: f.wealth != null ? fmtShort(f.wealth) : "—", cls: "emerald-text" },
-              { label: "الصناديق المفتوحة", val: f.casesOpened != null ? fmt(f.casesOpened) : "—", sub: f.casesOpenedRank ? `#${fmt(f.casesOpenedRank)}` : "" },
+              { label: "دامج الأسبوع", val: f.weeklyDmg != null ? fmtShort(f.weeklyDmg) : "—", rank: f.weeklyDmgRank, tier: f.weeklyDmgTier },
+              { label: "الدامج الكلي", val: f.totalDmg != null ? fmtShort(f.totalDmg) : "—", rank: f.totalDmgRank, tier: f.totalDmgTier },
+              { label: "الصناديق المفتوحة", val: f.casesOpened != null ? fmt(f.casesOpened) : "—", rank: f.casesOpenedRank, tier: f.casesOpenedTier },
+              { label: "الثروة الكلية", val: f.wealth != null ? fmtShort(f.wealth) : "—", rank: f.wealthRank, tier: f.wealthTier, cls: "emerald-text" },
+              { label: "المستوى والخبرة", val: f.level != null ? `L${fmt(f.level)}${f.prestigeLevel ? ` · P${f.prestigeLevel}` : ""}` : "—", rank: f.levelRank, tier: f.levelTier, cls: "gold-text" },
+              { label: "السكنات المملوكة", val: f.skinsOwned != null ? fmt(f.skinsOwned) : "—", rank: f.skinsOwnedRank, tier: f.skinsOwnedTier },
+              { label: "مستويات الإنجازات", val: f.milestoneTiers != null ? fmt(f.milestoneTiers) : "—", rank: f.milestoneTiersRank, tier: f.milestoneTiersTier },
+              { label: "الباونتي / المرتزقة", val: f.bountyValue != null ? `${fmtShort(f.bountyValue)}` : "—", rank: f.bountyRank, tier: f.bountyTier },
             ];
+
+            const topBadges = Array.isArray(f.topRankBadges) ? f.topRankBadges : [];
 
             return `
               <article class="figure-card" id="featured-${esc(f.id)}">
@@ -791,20 +803,37 @@
                   ${(f.badges || []).map((b) => `<span class="figure-badge ${esc(b.tone || "gold")}"><span>${esc(b.icon)}</span> ${esc(b.label)}</span>`).join("")}
                 </div>
 
-                <div class="figure-stats">
-                  ${stats.map((s) => `
-                    <div class="figure-stat">
-                      <span>${s.label}</span>
-                      <strong class="mono ${s.cls || ""}">${s.val}</strong>
-                      ${s.sub ? `<small class="mono">${s.sub}</small>` : ""}
-                    </div>
-                  `).join("")}
+                ${topBadges.length ? `
+                  <div class="figure-rank-badges" aria-label="أعلى إنجازات التصنيف">
+                    ${topBadges.map((rb) => `
+                      <span class="figure-rank-chip tier-${esc(rb.tier || "gold")}" title="${esc(rb.tierAr)}">
+                        <span>${esc(rb.icon)}</span>
+                        <span>${esc(rb.label)}</span>
+                        ${rb.tierAr ? `<small style="opacity:0.8">· ${esc(rb.tierAr)}</small>` : ""}
+                      </span>
+                    `).join("")}
+                  </div>
+                ` : ""}
+
+                <div class="figure-stats figure-stats-8">
+                  ${stats.map((s) => {
+                    const tierCls = s.tier ? `has-tier tier-${esc(s.tier)}` : "";
+                    const tierAr = TIER_AR[s.tier] || "";
+                    return `
+                      <div class="figure-stat ${tierCls}">
+                        <span>${s.label}</span>
+                        <strong class="mono ${s.cls || ""}">${s.val}</strong>
+                        ${s.rank ? `<span class="figure-tier-pill mono">#${fmt(s.rank)}${tierAr ? ` · ${tierAr}` : ""}</span>` : ""}
+                      </div>
+                    `;
+                  }).join("")}
                 </div>
 
                 <div class="figure-actions">
-                  <button type="button" class="btn-primary" data-copy-figure="${esc(f.id)}">📋 نسخ بطاقة ${esc(f.username)}</button>
-                  <button type="button" class="btn-secondary" id="refresh-featured-btn">🔄 تحديث البيانات الحية</button>
-                  ${f.profileUrl ? `<a class="btn-secondary" href="${esc(f.profileUrl)}" target="_blank" rel="noopener">عرض الملف في WarEra ↗</a>` : ""}
+                  <button type="button" class="btn-primary" data-open-figure-profile="${esc(f.id)}">📂 الملف الكامل والرانكات (${(f.allRankings || []).length || 15}) + بطاقة PNG</button>
+                  <button type="button" class="btn-secondary" data-copy-figure="${esc(f.id)}">📋 نسخ لـ ديسكورد</button>
+                  <button type="button" class="btn-secondary" id="refresh-featured-btn">🔄 تحديث</button>
+                  ${f.profileUrl ? `<a class="btn-secondary" href="${esc(f.profileUrl)}" target="_blank" rel="noopener">WarEra ↗</a>` : ""}
                 </div>
               </article>
             `;
@@ -815,7 +844,7 @@
         <div class="section-head" style="margin-top:8px">
           <div>
             <h2>🌟 الشخصيات البارزة والمؤثرة</h2>
-            <p>ملفات حية مستوردة مباشرة من لعبة WarEra مع الألقاب الفخرية والتصنيفات المجتمعية</p>
+            <p>أهم 8 تصنيفات حية مباشرة من لعبة WarEra مع شارات الإنجازات حسب الرتبة (افتح الملف الكامل لعرض جميع الـ 15 رانك والعتاد)</p>
           </div>
         </div>
         ${body}
@@ -834,6 +863,7 @@
     const govSubtabs = `
       <div class="subtabs" style="margin-bottom:16px">
         <button type="button" class="subtab ${state.govSub === "cards" ? "active" : ""}" data-gov-sub="cards">🏛️ الحكومة والبارزون والأحزاب</button>
+        <button type="button" class="subtab ${state.govSub === "parties" ? "active" : ""}" data-gov-sub="parties">📊 جدول مقارنة الأحزاب</button>
         <button type="button" class="subtab ${state.govSub === "senate" ? "active" : ""}" data-gov-sub="senate">🪑 البرلمان والوزارات بالألوان (Senate)</button>
       </div>`;
 
@@ -848,6 +878,9 @@
 
     if (state.govSub === "senate") {
       return govHead + (window.Phase6?.renderSenateSection?.() || `<div class="panel">جاري تحميل مخطط البرلمان والحكومة...</div>`);
+    }
+    if (state.govSub === "parties") {
+      return govHead + (window.SkoPack?.renderPartiesSection?.() || `<div class="panel">جاري تحميل تحليل ومقارنة الأحزاب...</div>`);
     }
 
     return `
@@ -948,11 +981,13 @@
 
       <div class="subtabs">
         <button type="button" class="subtab ${sub === "pasta" ? "active" : ""}" data-sub="pasta">تحالف ${esc(d.alliance.name)} (${d.alliance.memberCount})</button>
+        <button type="button" class="subtab ${sub === "mpp" ? "active" : ""}" data-sub="mpp">🕸️ شبكة الدفاع المشترك (MPP)</button>
         <button type="button" class="subtab ${sub === "allies" ? "active" : ""}" data-sub="allies">الدول الحليفة (${d.allies.length})</button>
         <button type="button" class="subtab ${sub === "pacts" ? "active" : ""}" data-sub="pacts">دفاع مشترك (${d.defensivePacts.length})</button>
         <button type="button" class="subtab ${sub === "wars" ? "active" : ""}" data-sub="wars">حروب نشطة (${d.warsWith.length})</button>
       </div>
 
+      ${sub === "mpp" ? (window.SkoPack?.renderMppSection?.() || `<div class="panel">جاري تحميل شبكة MPP...</div>`) : `
       <div class="controls">
         <input id="country-search" class="search-input" type="search" placeholder="ابحث باسم الدولة..." value="${esc(state.countrySearch)}" />
       </div>
@@ -979,7 +1014,7 @@
             </article>
           `;
         }).join("")}
-      </div>
+      </div>`}
     `;
   }
 
@@ -1056,15 +1091,83 @@
 
   function renderApi() {
     const mc = getActiveCountry();
+    const presets = [
+      { proc: "ranking.getRanking", input: { rankingType: "weeklyUserDamages", limit: 5 } },
+      { proc: "government.getByCountryId", input: { countryId: mc.id } },
+      { proc: "donation.getManyPaginated", input: { countryId: mc.id, limit: 5 } },
+      { proc: "party.getManyPaginated", input: { countryId: mc.id, limit: 5 } },
+      { proc: "alliance.getManyPaginated", input: { limit: 10 } },
+      { proc: "battle.getBattles", input: { isActive: true, limit: 5 } },
+      { proc: "user.getUserLite", input: { userId: "69ace0b8618b3d609e44d590" } },
+      { proc: "inventory.fetchCurrentEquipment", input: { userId: "69ace0b8618b3d609e44d590" } },
+    ];
+    state.apiHistory = state.apiHistory || [];
+    const lastProc = state.apiLastProc || "ranking.getRanking";
+    const lastInput = state.apiLastInput || JSON.stringify({ rankingType: "weeklyUserDamages", limit: 5 });
+    const sessionItems = state.apiHistory.slice().reverse();
+
     return `
       <div class="section-head">
         <div>
-          <h2>بوابة API والمصادر المعتمدة — المطور <span class="gold-text">7ayawi</span></h2>
-          <p>تم دمج مواصفات وإجراءات WarEra tRPC مع نظام Cache ذكي (TTL 5 دقائق) مستوحى من War-Era-Gateway</p>
+          <h2>🔬 مستكشف البيانات الخام وبوابة API — المطور <span class="gold-text">7ayawi</span></h2>
+          <p>فحص استجابات WarEra tRPC مباشرة عبر الخادم الوسيط الآمن مع قوالب جاهزة، سجل الجلسة، وتصدير JSON أو PNG</p>
         </div>
       </div>
 
       ${window.Phase6?.renderServerStatusSection?.() || ""}
+
+      <div class="panel" style="margin-bottom:20px">
+        <div class="panel-head">
+          <h3>RAW API INSPECTOR — استعلام ${esc(mc.nameAr)} المباشر</h3>
+          <span class="chip emerald mono">ID: ${esc(mc.id)}</span>
+        </div>
+
+        <div class="api-presets" aria-label="قوالب استعلام جاهزة">
+          ${presets.map((p, i) => `
+            <button type="button" class="api-preset-chip ${lastProc === p.proc ? "active" : ""}" data-api-preset="${i}" data-proc="${esc(p.proc)}" data-input="${esc(JSON.stringify(p.input))}">${esc(p.proc)}</button>
+          `).join("")}
+        </div>
+
+        <div class="api-inspector-form">
+          <div class="api-inspector-field">
+            <label for="api-proc-input">إجراء tRPC (مثال: ranking.getRanking)</label>
+            <input id="api-proc-input" class="api-inspector-input" type="text" value="${esc(lastProc)}" placeholder="ranking.getRanking" autocomplete="off" />
+          </div>
+          <div class="api-inspector-field">
+            <label for="api-json-input">المدخلات بصيغة JSON</label>
+            <input id="api-json-input" class="api-inspector-input" type="text" value="${esc(lastInput)}" placeholder='{"rankingType":"weeklyUserDamages","limit":5}' autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="api-inspector-actions" style="margin-bottom:12px">
+          <button type="button" class="btn-primary" id="api-run">▶ إرسال الاستعلام</button>
+          <button type="button" class="btn-secondary" id="api-copy-json">📋 نسخ JSON</button>
+          <button type="button" class="btn-secondary" id="api-dl-json">⬇ تحميل .json</button>
+          <button type="button" class="btn-secondary" id="api-export-png">🖼 حفظ كصورة PNG</button>
+        </div>
+
+        <div class="api-status-line" id="api-status-line">
+          <span>الحالة: <strong id="api-status-text">${state.apiLastMeta ? esc(state.apiLastMeta) : "جاهز للإرسال"}</strong></span>
+          <span class="mono">${state.apiLastJson ? `${fmt(state.apiLastJson.length)} حرف` : "—"}</span>
+        </div>
+
+        <pre id="api-output" class="api-output">${esc(state.apiLastJson ? state.apiLastJson.slice(0, 12000) : 'اختر قالباً أو اكتب اسم إجراء tRPC مع JSON ثم اضغط "إرسال الاستعلام"...')}</pre>
+
+        <div class="api-session-log">
+          <strong style="font-size:0.86rem">الاستعلامات المحمّلة في الجلسة الحالية (${sessionItems.length})</strong>
+          <div class="api-session-list">
+            ${sessionItems.length ? sessionItems.map((it) => `
+              <details class="api-session-item">
+                <summary>
+                  <span class="mono" dir="ltr">${esc(it.proc)}</span>
+                  <span class="mono" style="color:${it.ok ? "#4ade80" : "#f87171"}">${it.ok ? "200" : it.status} · ${it.ms}ms · ${fmt(it.size)}B</span>
+                </summary>
+                <pre>${esc(it.preview)}</pre>
+              </details>
+            `).join("") : `<div style="font-size:0.78rem;color:var(--text-muted);padding:8px 0">لم يتم تنفيذ استعلامات بعد — جرّب أحد القوالب بالأعلى أو شغّل استعلاماً مخصصاً.</div>`}
+          </div>
+        </div>
+      </div>
 
       <div class="grid-auto" style="margin-bottom:24px">
         ${RESOURCES_REFS.map((r) => `
@@ -1073,24 +1176,6 @@
             <span>${esc(r.desc)}</span>
           </a>
         `).join("")}
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <h3>مختبر استعلامات ${esc(mc.nameAr)} المباشر (Live tRPC Explorer)</h3>
-          <span class="chip emerald mono">ID: ${esc(mc.id)}</span>
-        </div>
-        <div class="controls">
-          <select id="api-proc" class="select-input" style="flex:1;min-width:240px">
-            <option value="government.getByCountryId">government.getByCountryId (حكومة ${esc(mc.nameAr)})</option>
-            <option value="donation.getManyPaginated">donation.getManyPaginated (تبرعات ${esc(mc.nameAr)})</option>
-            <option value="party.getManyPaginated">party.getManyPaginated (أحزاب ${esc(mc.nameAr)})</option>
-            <option value="alliance.getManyPaginated">alliance.getManyPaginated (التحالفات)</option>
-            <option value="battle.getBattles">battle.getBattles (المعارك النشطة)</option>
-          </select>
-          <button type="button" class="btn-primary" id="api-run">تشغيل الاستعلام</button>
-        </div>
-        <pre id="api-output" class="api-output">اضغط "تشغيل الاستعلام" لجلب رد JSON حي من api2.warera.io/trpc عبر الخادم الوسيط...</pre>
       </div>
     `;
   }
@@ -1147,6 +1232,9 @@
     }
     if (window.Phase6 && ((state.tab === "gov" && state.govSub === "senate") || state.tab === "api")) {
       window.Phase6.bindEvents(main);
+    }
+    if (window.SkoPack) {
+      window.SkoPack.bindDynamic(main);
     }
   }
 
@@ -1274,26 +1362,202 @@
       });
     });
 
+    document.querySelectorAll("[data-open-figure-profile]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const f = state.featuredFigures?.figures?.find((x) => x.id === btn.dataset.openFigureProfile);
+        if (f && window.Phase1?.openCardModal) {
+          window.Phase1.openCardModal({
+            _id: f.userId,
+            username: f.username,
+            avatarUrl: f.staticAvatarUrl || f.avatarUrl,
+            countryCode: f.countryCode || "sa",
+            countryName: f.countryName || "السعودية",
+            level: f.level ?? 0,
+            prestigeLevel: f.prestigeLevel ?? 0,
+            militaryRank: f.militaryRank ?? 0,
+            isActive: Boolean(f.isActive),
+            daysPlayed: f.daysPlayed,
+            isPremium: f.isPremium,
+            premiumMonths: f.premiumMonths,
+            muId: f.muId || null,
+            weeklyDmg: f.weeklyDmg ?? 0,
+            totalDmg: f.totalDmg ?? 0,
+            wealth: f.wealth ?? 0,
+            casesOpened: f.casesOpened ?? 0,
+            bountyValue: f.bountyValue ?? 0,
+            rankings: f.rankingsRaw || {},
+            allRankings: f.allRankings || [],
+            equipment: f.equipment || null,
+          }, "rankings");
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-api-preset]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const pi = document.getElementById("api-proc-input");
+        const ji = document.getElementById("api-json-input");
+        if (pi) pi.value = chip.dataset.proc || "";
+        if (ji) ji.value = chip.dataset.input || "{}";
+        state.apiLastProc = chip.dataset.proc || "";
+        state.apiLastInput = chip.dataset.input || "{}";
+        document.querySelectorAll("[data-api-preset]").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+      });
+    });
+
     const apiBtn = document.getElementById("api-run");
     if (apiBtn) apiBtn.addEventListener("click", async () => {
-      const mc = getActiveCountry();
-      const proc = document.getElementById("api-proc").value;
+      const proc = (document.getElementById("api-proc-input")?.value || "").trim();
+      const rawInput = (document.getElementById("api-json-input")?.value || "").trim() || "{}";
       const out = document.getElementById("api-output");
-      out.textContent = "جاري الاتصال بـ /api/trpc/" + proc + " ...";
-      const inpMap = {
-        "government.getByCountryId": { countryId: mc.id },
-        "donation.getManyPaginated": { countryId: mc.id, limit: 5 },
-        "party.getManyPaginated": { countryId: mc.id, limit: 5 },
-        "alliance.getManyPaginated": { limit: 10 },
-        "battle.getBattles": { isActive: true, limit: 5 },
-      };
-      try {
-        const res = await fetch(`/api/trpc/${proc}?input=${encodeURIComponent(JSON.stringify(inpMap[proc] || {}))}`);
-        const data = await res.json();
-        out.textContent = JSON.stringify(data, null, 2).slice(0, 6000);
-      } catch (err) {
-        out.textContent = "خطأ: " + err.message;
+      const statusTxt = document.getElementById("api-status-text");
+      if (!/^[A-Za-z0-9_.]+$/.test(proc)) {
+        if (statusTxt) statusTxt.textContent = "اسم الإجراء غير صالح";
+        showToast("اكتب اسم إجراء صحيح مثل ranking.getRanking");
+        return;
       }
+      let parsedInput;
+      try {
+        parsedInput = JSON.parse(rawInput);
+      } catch (e) {
+        if (statusTxt) statusTxt.textContent = "خطأ في صيغة JSON";
+        showToast("صيغة JSON غير صالحة: " + e.message);
+        return;
+      }
+      state.apiLastProc = proc;
+      state.apiLastInput = rawInput;
+      out.textContent = `جاري الاتصال بـ /api/trpc/${proc} ...`;
+      if (statusTxt) statusTxt.textContent = "جاري التحميل...";
+      const t0 = performance.now();
+      try {
+        const url = `/api/trpc/${proc}?input=${encodeURIComponent(JSON.stringify(parsedInput))}`;
+        const res = await fetch(url);
+        const ms = Math.round(performance.now() - t0);
+        const data = await res.json();
+        const pretty = JSON.stringify(data, null, 2);
+        state.apiLastJson = pretty;
+        state.apiLastMeta = `${res.status} · ${ms}ms · ${res.headers.get("X-Proxy-Cache") || "LIVE"}`;
+        state.apiHistory = state.apiHistory || [];
+        state.apiHistory.push({
+          proc,
+          status: res.status,
+          ok: res.ok,
+          ms,
+          size: pretty.length,
+          preview: pretty.slice(0, 2500),
+        });
+        if (state.apiHistory.length > 12) state.apiHistory.shift();
+        render();
+      } catch (err) {
+        const msg = "خطأ: " + err.message;
+        state.apiLastJson = msg;
+        state.apiLastMeta = "فشل الاتصال";
+        render();
+      }
+    });
+
+    document.getElementById("api-copy-json")?.addEventListener("click", async () => {
+      if (!state.apiLastJson) return showToast("شغّل استعلاماً أولاً لنسخ النتيجة.");
+      try {
+        await navigator.clipboard.writeText(state.apiLastJson);
+        showToast("تم نسخ JSON!");
+      } catch {
+        showToast("تعذر النسخ التلقائي.");
+      }
+    });
+
+    document.getElementById("api-dl-json")?.addEventListener("click", () => {
+      if (!state.apiLastJson) return showToast("شغّل استعلاماً أولاً للتحميل.");
+      const blob = new Blob([state.apiLastJson], { type: "application/json;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `warera-${(state.apiLastProc || "raw").replace(/[^a-zA-Z0-9_.-]/g, "_")}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+
+    document.getElementById("api-export-png")?.addEventListener("click", () => {
+      if (!state.apiLastJson) return showToast("شغّل استعلاماً أولاً لتصديره كصورة.");
+      const proc = state.apiLastProc || "raw";
+      const snippet = state.apiLastJson.slice(0, 1400).split("\n").slice(0, 24);
+      let theme = "dark";
+      document.getElementById("api-png-modal")?.remove();
+      const wrap = document.createElement("div");
+      wrap.id = "api-png-modal";
+      wrap.className = "p1-modal-backdrop";
+      wrap.innerHTML = `
+        <div class="p1-modal">
+          <div class="p1-modal-head">
+            <h3 style="margin:0;font-size:1rem">🖼 بطاقة RAW API INSPECTOR</h3>
+            <button type="button" class="p1-btn xs" id="api-png-close">✕ إغلاق</button>
+          </div>
+          <div class="p1-card-canvas-wrap"><canvas id="api-png-canvas"></canvas></div>
+          <div class="p1-modal-actions" style="justify-content:space-between">
+            <div style="display:flex;gap:6px">
+              <button type="button" class="p1-btn" id="api-png-dark">🌙 داكن</button>
+              <button type="button" class="p1-btn" id="api-png-light">☀ فاتح</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="p1-btn gold" id="api-png-copy">📋 نسخ</button>
+              <button type="button" class="p1-btn primary" id="api-png-dl">⬇ تحميل PNG</button>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap);
+      const canvas = wrap.querySelector("#api-png-canvas");
+      const draw = () => {
+        const isLight = theme === "light";
+        const W = 860, H = Math.max(460, 220 + snippet.length * 22);
+        canvas.width = W * 2;
+        canvas.height = H * 2;
+        const ctx = canvas.getContext("2d");
+        ctx.scale(2, 2);
+        ctx.fillStyle = isLight ? "#f4f7f5" : "#07140f";
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = isLight ? "#15803d" : "#d4a53a";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(18, 18, W - 36, H - 36);
+        ctx.direction = "rtl";
+        ctx.textAlign = "right";
+        ctx.fillStyle = isLight ? "#065f46" : "#f0c65f";
+        ctx.font = "800 26px Cairo, sans-serif";
+        ctx.fillText("مستكشف البيانات الخام — موقع العراق (7ayawi)", W - 40, 66);
+        ctx.direction = "ltr";
+        ctx.textAlign = "left";
+        ctx.fillStyle = isLight ? "#0f172a" : "#4ade80";
+        ctx.font = "700 16px IBM Plex Mono, monospace";
+        ctx.fillText(`${proc}  ·  ${state.apiLastMeta || ""}`, 40, 102);
+        ctx.fillStyle = isLight ? "#ffffff" : "#0b1f17";
+        ctx.fillRect(36, 120, W - 72, H - 170);
+        ctx.strokeStyle = isLight ? "#cbd5e1" : "rgba(255,255,255,0.12)";
+        ctx.strokeRect(36, 120, W - 72, H - 170);
+        ctx.fillStyle = isLight ? "#1e293b" : "#d1fae5";
+        ctx.font = "500 13px IBM Plex Mono, monospace";
+        snippet.forEach((line, i) => ctx.fillText(line.slice(0, 92), 50, 148 + i * 22));
+      };
+      draw();
+      wrap.querySelector("#api-png-dark").addEventListener("click", () => { theme = "dark"; draw(); });
+      wrap.querySelector("#api-png-light").addEventListener("click", () => { theme = "light"; draw(); });
+      wrap.querySelector("#api-png-close").addEventListener("click", () => wrap.remove());
+      wrap.addEventListener("click", (e) => { if (e.target === wrap) wrap.remove(); });
+      wrap.querySelector("#api-png-dl").addEventListener("click", () => {
+        const a = document.createElement("a");
+        a.download = `7ayawi-api-${proc.replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
+        a.href = canvas.toDataURL("image/png");
+        a.click();
+      });
+      wrap.querySelector("#api-png-copy").addEventListener("click", async () => {
+        try {
+          const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+          if (blob && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            showToast("تم نسخ صورة الاستعلام!");
+          }
+        } catch {
+          showToast("تعذر النسخ التلقائي — استخدم زر التحميل.");
+        }
+      });
     });
   }
 
@@ -1467,6 +1731,15 @@
         getAppData: () => state.data,
         getCountry: getActiveCountry,
         getProfile: () => state.userProfile,
+        rerender: render,
+      });
+    }
+
+    if (window.SkoPack) {
+      window.SkoPack.configure({
+        showToast,
+        getAppData: () => state.data,
+        getCountry: getActiveCountry,
         rerender: render,
       });
     }

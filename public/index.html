@@ -13,14 +13,15 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=8" />
-    <link rel="stylesheet" href="/phase1.css?v=7" />
+    <link rel="stylesheet" href="/styles.css?v=9" />
+    <link rel="stylesheet" href="/phase1.css?v=9" />
     <link rel="stylesheet" href="/phase2.css?v=3" />
     <link rel="stylesheet" href="/phase3.css?v=4" />
     <link rel="stylesheet" href="/phase4.css?v=3" />
     <link rel="stylesheet" href="/phase5.css?v=1" />
     <link rel="stylesheet" href="/phase6.css?v=3" />
     <link rel="stylesheet" href="/media.css?v=1" />
+    <link rel="stylesheet" href="/sko-pack.css?v=2" />
   </head>
   <body>
     <!-- Welcome Modal (inspired by attached screenshot, rebranded to Iraq & 7ayawi) -->
@@ -92,6 +93,21 @@
           <button id="theme-btn" class="icon-btn" type="button" title="تبديل المظهر الفاتح/الداكن" aria-label="تبديل المظهر">
             <svg id="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
           </button>
+
+          <div class="sko-more-wrap">
+            <button id="sko-more-btn" class="icon-btn" type="button" title="المزيد من الأدوات">
+              <span style="font-size:1.05rem;line-height:1">⋯</span>
+              <span class="btn-label">المزيد</span>
+            </button>
+            <div id="sko-more-menu" class="sko-more-menu hidden" role="menu">
+              <button type="button" class="sko-more-item" data-sko-act="report">📄 مجمّع التقارير (بدون AI)</button>
+              <button type="button" class="sko-more-item" data-sko-act="snapshot">📸 تصوير القسم الحالي PNG</button>
+              <div class="sko-more-sep"></div>
+              <button type="button" class="sko-more-item" data-sko-act="guide">📖 دليل استخدام الموقع</button>
+              <button type="button" class="sko-more-item" data-sko-act="tz">⚙️ إعدادات التوقيت</button>
+              <button type="button" class="sko-more-item" data-sko-act="export">💾 تصدير بيانات الدولة JSON</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -186,7 +202,7 @@
     </div>
 
     <div id="toast" class="toast hidden" role="status"></div>
-    <script src="/phase1.js?v=9" defer></script>
+    <script src="/phase1.js?v=11" defer></script>
     <script src="/phase2.js?v=9" defer></script>
     <script src="/phase3.js?v=6" defer></script>
     <script src="/phase4.js?v=6" defer></script>
@@ -194,6 +210,7 @@
     <script src="/phase6.js?v=4" defer></script>
     <script src="/phase6-extra.js?v=2" defer></script>
     <script src="/media.js?v=3" defer></script>
-    <script src="/app.js?v=16" defer></script>
+    <script src="/sko-pack.js?v=2" defer></script>
+    <script src="/app.js?v=18" defer></script>
   </body>
 </html>

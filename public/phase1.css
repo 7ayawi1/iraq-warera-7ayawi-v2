@@ -990,3 +990,263 @@ html.light .p1-lvl-clear { color: #b91c1c; }
   display: block;
 }
 
+/* ============================================================
+   Player Profile Drawer, 15 Rankings Grid, Gear & Loadout Compare
+   ============================================================ */
+.p1-modal-wide {
+  width: min(880px, 100%);
+}
+.p1-profile-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  background: var(--bg-soft);
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+}
+.p1-profile-tab {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  padding: 7px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  flex: 1 1 auto;
+  text-align: center;
+}
+.p1-profile-tab.active {
+  background: linear-gradient(135deg, var(--emerald), #167c53);
+  color: #fff;
+}
+.p1-studio-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.p1-studio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.p1-studio-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 700;
+  margin-left: 4px;
+}
+.p1-studio-canvas-wrap canvas {
+  max-height: 62vh;
+  width: auto !important;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.p1-hydrate-banner {
+  font-size: 0.76rem;
+  color: var(--gold-bright);
+  background: rgba(212, 165, 58, 0.12);
+  border: 1px solid rgba(212, 165, 58, 0.32);
+  border-radius: 9px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+}
+.p1-rank-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.p1-rank-sum-card {
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 9px 11px;
+  text-align: center;
+}
+.p1-rank-sum-card span {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+.p1-rank-sum-card strong {
+  display: block;
+  font-size: 1.05rem;
+  font-weight: 800;
+  margin-top: 2px;
+}
+.p1-ranks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.p1-rank-badge-card {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  border-radius: 12px;
+  padding: 10px;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+  text-align: right;
+}
+.p1-rank-badge-card:hover,
+.p1-rank-badge-card.selected {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+}
+.p1-rb-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.p1-rb-val {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--text);
+}
+.p1-rb-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+.p1-rank-detail-bar {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+  font-size: 0.8rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.p1-gear-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+.p1-gear-slot {
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  padding: 8px 10px;
+  font-size: 0.74rem;
+}
+.p1-gear-slot .gs-name {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+.p1-gear-slot .gs-item {
+  font-weight: 800;
+  color: var(--text);
+  text-transform: capitalize;
+}
+.p1-gear-slot .gs-bonus {
+  color: var(--emerald-bright);
+  font-size: 0.68rem;
+  margin-top: 2px;
+}
+.p1-cmp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  margin-top: 10px;
+}
+.p1-cmp-table th,
+.p1-cmp-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: center;
+}
+.p1-cmp-table th:first-child,
+.p1-cmp-table td:first-child {
+  text-align: right;
+  font-weight: 700;
+}
+.p1-cmp-table th {
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+.p1-delta-pos { color: #4ade80; font-weight: 800; }
+.p1-delta-neg { color: #f87171; font-weight: 800; }
+
+/* Gear Slot Icons, Rarity Tiers & Durability Bar */
+.p1-gear-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  position: relative;
+}
+.p1-gear-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.p1-gear-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.p1-gear-slot.tier-5,
+.p1-gear-slot.rarity-legendary {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), var(--bg-soft));
+}
+.p1-gear-slot.tier-6,
+.p1-gear-slot.rarity-mythic {
+  border-color: rgba(192, 132, 252, 0.58);
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.18), var(--bg-soft));
+}
+.p1-gear-slot.tier-4,
+.p1-gear-slot.rarity-epic {
+  border-color: rgba(168, 85, 247, 0.45);
+}
+.p1-gear-slot.tier-3,
+.p1-gear-slot.rarity-rare {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.p1-gear-slot.tier-2,
+.p1-gear-slot.rarity-uncommon {
+  border-color: rgba(34, 197, 94, 0.42);
+}
+.p1-dur-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.p1-dur-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #22c55e;
+}
+.p1-dur-fill.mid { background: #f59e0b; }
+.p1-dur-fill.low { background: #ef4444; }
+
+
+
