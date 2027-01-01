@@ -1098,10 +1098,15 @@
   function render() {
     if (!state.data) return;
     const mc = getActiveCountry();
-    document.getElementById("count-donors").textContent = state.data.donors.length;
-    document.getElementById("count-players").textContent = state.data.players.length;
+    const cd = document.getElementById("count-donors");
+    if (cd) cd.textContent = state.data.donors.length;
+    const cp = document.getElementById("count-players");
+    if (cp) cp.textContent = state.data.players.length;
     const when = new Date(state.data.fetchedAt).toLocaleString("ar-IQ", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
-    document.getElementById("sync-status").innerHTML = `<img src="${flagUrl(mc.code)}" class="flag-xs" alt="" /> <strong>${esc(mc.nameAr)}</strong> · آخر تحديث: <strong>${when}</strong> · <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
+    const syncStatus = document.getElementById("sync-status");
+    if (syncStatus) {
+      syncStatus.innerHTML = `<img src="${flagUrl(mc.code)}" class="flag-xs" alt="" /> <strong>${esc(mc.nameAr)}</strong> · آخر تحديث: <strong>${when}</strong> · <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
+    }
 
     if (state.tab === "tools") state.tab = "overview";
     document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
