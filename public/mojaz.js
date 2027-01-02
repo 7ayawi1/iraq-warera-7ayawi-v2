@@ -149,6 +149,16 @@
     customYoutubeUrl: "",
     paletteId: "auto", // auto | gold | emerald | sapphire | amethyst | coral
     mentionMode: "hybrid_live", // hybrid_live | names
+    sizeSaver: true,
+    imgbbApiKey: "",
+    includeBoards: {
+      header: true,
+      frontpage: true,
+      battles: true,
+      diplomacy: true,
+      indicators: true,
+      editor: true,
+    },
     sections: {
       situation: true,
       enemyDrain: true,
@@ -158,6 +168,7 @@
     },
   };
 
+  const savedMojazPrefs = loadJson(PREFS_KEY, {});
   const mj = {
     session: null,
     token: "",
@@ -172,7 +183,12 @@
     loading: false,
     err: "",
     filter: "all",
-    prefs: { ...defaultPrefs, ...loadJson(PREFS_KEY, {}), sections: { ...defaultPrefs.sections, ...(loadJson(PREFS_KEY, {})?.sections || {}) } },
+    prefs: {
+      ...defaultPrefs,
+      ...savedMojazPrefs,
+      sections: { ...defaultPrefs.sections, ...(savedMojazPrefs?.sections || {}) },
+      includeBoards: { ...defaultPrefs.includeBoards, ...(savedMojazPrefs?.includeBoards || {}) },
+    },
     issueOverrides: loadJson(ISSUES_KEY, {}), // { "2027-01-01": 1 }
     archive: loadJson(ARCHIVE_KEY, []), // up to 7 saved issues
 
@@ -517,7 +533,7 @@
   const h2Center = (inner, color = "#D8B86A") =>
     `<h2 dir="rtl" style="text-align: center;"><span style="color: ${color}; font-size: 28px;"><strong>${inner}</strong></span></h2>`;
   const h3Rtl = (inner, color = "#D8B86A") =>
-    `<h3 dir="rtl" style="text-align: right;"><span style="color: ${color}; font-size: 22px;"><strong>${inner}</strong></span></h3>`;
+    `<h3 dir="rtl" style="text-align: right;"><span style="color: ${color}; font-size: 22px;"><strong><u>${inner}</u></strong></span></h3>`;
 
   // Single-pass Arabic-safe entity & keyword highlighter using active rotating palette!
   function colorizeSafe(text, countriesList, regionsList, pal) {
@@ -785,12 +801,23 @@
     return clone.innerHTML;
   }
 
-  function injectImageUrls(canonicalHtml, removeUnuploaded = true) {
+  function isBoardEnabled(id) {
+    return mj.prefs.includeBoards?.[id] !== false;
+  }
+
+  function injectImageUrls(canonicalHtml, removeUnuploaded = true, allowDataFallback = false) {
     let out = String(canonicalHtml || "");
+    const maxDataLen = mj.prefs.sizeSaver !== false ? 78 * 1024 : 145 * 1024;
     for (const b of mj.boards) {
       const marker = `<!--IMG:${b.id}-->`;
+      if (!isBoardEnabled(b.id)) {
+        out = out.replace(marker, "");
+        continue;
+      }
       if (b.uploadedUrl && isWarEraAllowedImg(b.uploadedUrl)) {
         out = out.replace(marker, boardImgTag(b.uploadedUrl, b.title));
+      } else if (allowDataFallback && b.dataUrl && b.dataUrl.length <= maxDataLen) {
+        out = out.replace(marker, boardImgTag(b.dataUrl, b.title));
       } else if (removeUnuploaded) {
         out = out.replace(marker, "");
       }
@@ -798,26 +825,35 @@
     return out;
   }
 
-  function cleanHtmlForWarEra(rawHtml) {
+  function cleanHtmlForWarEra(rawHtml, opts = {}) {
+    const allowDataFallback = opts?.allowDataFallback !== false;
+    const maxDataLen = mj.prefs.sizeSaver !== false ? 78 * 1024 : 145 * 1024;
     const doc = document.createElement("div");
     doc.innerHTML = String(rawHtml || "");
     // Unwrap editor-only preview wrappers if any leaked in
     doc.querySelectorAll("[data-mj-board]").forEach((wrap) => {
       const id = wrap.getAttribute("data-mj-board");
       const b = mj.boards.find((x) => x.id === id);
-      if (b && b.uploadedUrl && isWarEraAllowedImg(b.uploadedUrl)) {
-        const tmp = document.createElement("div");
-        tmp.innerHTML = boardImgTag(b.uploadedUrl, b.title);
-        wrap.replaceWith(tmp.firstChild);
-      } else {
-        wrap.remove();
+      if (b && isBoardEnabled(b.id)) {
+        const src = b.uploadedUrl && isWarEraAllowedImg(b.uploadedUrl)
+          ? b.uploadedUrl
+          : (allowDataFallback && b.dataUrl && b.dataUrl.length <= maxDataLen ? b.dataUrl : "");
+        if (src) {
+          const tmp = document.createElement("div");
+          tmp.innerHTML = boardImgTag(src, b.title);
+          wrap.replaceWith(tmp.firstChild);
+          return;
+        }
       }
+      wrap.remove();
     });
     doc.querySelectorAll("script,style,iframe,object,embed").forEach((n) => n.remove());
     doc.querySelectorAll("a").forEach((el) => {
       el.replaceWith(document.createTextNode(el.textContent || ""));
     });
+    // Protect <u> ONLY inside <h3> section headings; strip body <u>/<ins> & convert <font>
     doc.querySelectorAll("u, ins, font").forEach((el) => {
+      if ((el.tagName === "U" || el.tagName === "INS") && el.closest("h3")) return;
       const span = document.createElement("span");
       if (el.tagName === "FONT" && el.getAttribute("color")) span.style.color = el.getAttribute("color");
       span.innerHTML = el.innerHTML;
@@ -832,11 +868,11 @@
       }
       if (el.tagName === "IMG") {
         const src = el.getAttribute("src") || "";
-        if (!src || /^data:/i.test(src) || !isWarEraAllowedImg(src)) {
+        const isSafeData = allowDataFallback && /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(src) && src.length <= maxDataLen;
+        if (!src || (!isSafeData && (!isWarEraAllowedImg(src) || /^data:/i.test(src)))) {
           el.remove();
           return;
         }
-        // Strip inline style on <img> so WarEra TipTap imports it as a clean image node (not link!)
         el.removeAttribute("style");
         return;
       }
@@ -845,16 +881,18 @@
         if (!el.style.textAlign) el.style.textAlign = el.tagName === "H2" ? "center" : "right";
       }
       if (el.style?.textDecoration) el.style.textDecoration = "";
+      if (el.style?.borderBottom) el.style.borderBottom = "";
     });
-    // Flatten nested <span>/<font> inside <p>/<h2>/<h3> and keep @country/@ally/@mu tokens outside <span>!
-    doc.querySelectorAll("p, h2, h3").forEach((blk) => {
+    // Flatten nested <span>/<font> inside <p>/<h2> and keep @country/@ally/@mu tokens outside <span>!
+    doc.querySelectorAll("p, h2").forEach((blk) => {
       if (blk.querySelector("img, hr")) return;
-      if (blk.querySelector("span span") || /@(?:country|mu|ally|region|battle|party|article):[a-zA-Z0-9_-]+/.test(blk.textContent || "")) {
+      if (blk.querySelector("span span") || /@(?:country|mu|ally|region|battle|party|article):[a-zA-Z0-9_-]+|:\/(?:user|company)\/[a-zA-Z0-9_-]+/.test(blk.textContent || "")) {
         const outNodes = [];
-        const pushStyled = (txt, c, s, b, it) => {
+        const pushStyled = (txt, c, bg, s, b, it) => {
           if (!txt) return;
           const span = document.createElement("span");
           if (c) span.style.color = c;
+          if (bg) span.style.backgroundColor = bg;
           if (s) span.style.fontSize = s;
           let innerNode = document.createTextNode(txt);
           if (it) { const em = document.createElement("em"); em.appendChild(innerNode); innerNode = em; }
@@ -862,29 +900,31 @@
           span.appendChild(innerNode);
           outNodes.push(span);
         };
-        const walk = (node, curC, curS, curB, curI) => {
+        const walk = (node, curC, curBg, curS, curB, curI) => {
           if (node.nodeType === 3) {
             const txt = node.nodeValue || "";
             if (!txt) return;
-            const mRe = /(\s*@(?:country|mu|ally|region|battle|party|article):[a-zA-Z0-9_-]+\s*)/g;
+            const mRe = /(\s*@(?:country|mu|ally|region|battle|party|article):[a-zA-Z0-9_-]+\s*|\s*:\/(?:user|company)\/[a-zA-Z0-9_-]+\s*)/g;
             let last = 0, mm;
             while ((mm = mRe.exec(txt)) !== null) {
-              if (mm.index > last) pushStyled(txt.slice(last, mm.index), curC, curS, curB, curI);
+              if (mm.index > last) pushStyled(txt.slice(last, mm.index), curC, curBg, curS, curB, curI);
               outNodes.push(document.createTextNode(` ${mm[0].trim()} `));
               last = mm.index + mm[0].length;
             }
-            if (last < txt.length) pushStyled(txt.slice(last), curC, curS, curB, curI);
+            if (last < txt.length) pushStyled(txt.slice(last), curC, curBg, curS, curB, curI);
             return;
           }
           if (node.nodeType !== 1) return;
           const tag = node.tagName;
           const nc = node.style?.color || curC;
+          const rawBg = node.style?.backgroundColor || "";
+          const nbg = rawBg && rawBg !== "transparent" && rawBg !== "rgba(0, 0, 0, 0)" ? rawBg : curBg;
           const ns = node.style?.fontSize || curS;
           const nb = curB || tag === "STRONG" || tag === "B" || node.style?.fontWeight === "700" || node.style?.fontWeight === "bold";
           const ni = curI || tag === "EM" || tag === "I";
-          for (const ch of [...node.childNodes]) walk(ch, nc, ns, nb, ni);
+          for (const ch of [...node.childNodes]) walk(ch, nc, nbg, ns, nb, ni);
         };
-        for (const ch of [...blk.childNodes]) walk(ch, "#E6EDF3", "", false, false);
+        for (const ch of [...blk.childNodes]) walk(ch, "#E6EDF3", "", "", false, false);
         if (outNodes[0]?.nodeType === 3) outNodes[0].nodeValue = outNodes[0].nodeValue.replace(/^ +/, "");
         if (outNodes[outNodes.length - 1]?.nodeType === 3) outNodes[outNodes.length - 1].nodeValue = outNodes[outNodes.length - 1].nodeValue.replace(/ +$/, "");
         blk.replaceChildren(...outNodes);
@@ -894,8 +934,12 @@
     doc.querySelectorAll("p").forEach((p) => {
       if (!p.textContent.replace(/[\u200B-\u200F\u2066-\u2069\s]/g, "") && !p.querySelector("img,hr")) p.remove();
     });
-    // Compact single-line output (NO newlines & NO invisible \u2067!)
-    return doc.innerHTML.replace(/\u2067/g, "").replace(/>\s+</g, "><").trim();
+    // Compact single-line output with WarEra-native em font sizes (NO newlines & NO invisible \u2067!)
+    return doc.innerHTML
+      .replace(/font-size\s*:\s*(\d+(?:\.\d+)?)px/gi, (_, px) => `font-size:${(Number(px) / 16).toFixed(3)}em`)
+      .replace(/\u2067/g, "")
+      .replace(/>\s+</g, "><")
+      .trim();
   }
 
   function htmlToPlainClean(html, stripUrls = true) {
@@ -987,24 +1031,30 @@
   }
 
   function compressCanvasToJpeg(canvas) {
-    const MAX_W = 1160;
-    const scale = Math.min(1, MAX_W / canvas.width);
-    const out = document.createElement("canvas");
-    out.width = Math.round(canvas.width * scale);
-    out.height = Math.round(canvas.height * scale);
-    const ctx = out.getContext("2d");
-    ctx.drawImage(canvas, 0, 0, out.width, out.height);
-    let dataUrl = out.toDataURL("image/jpeg", 0.78);
-    let sizeKb = Math.round((dataUrl.length * 0.75) / 1024);
-    if (sizeKb > 155) {
-      dataUrl = out.toDataURL("image/jpeg", 0.65);
-      sizeKb = Math.round((dataUrl.length * 0.75) / 1024);
+    const sizeSaver = mj.prefs.sizeSaver !== false;
+    const maxBinaryBytes = sizeSaver ? 42 * 1024 : 95 * 1024;
+    const encodeScaled = (targetW, startQ, minQ, stepQ) => {
+      const scale = Math.min(1, targetW / canvas.width);
+      const out = document.createElement("canvas");
+      out.width = Math.round(canvas.width * scale);
+      out.height = Math.round(canvas.height * scale);
+      const ctx = out.getContext("2d");
+      ctx.drawImage(canvas, 0, 0, out.width, out.height);
+      let q = startQ;
+      let dataUrl = out.toDataURL("image/jpeg", q);
+      while (dataUrl.length * 0.75 > maxBinaryBytes && q > minQ) {
+        q -= stepQ;
+        dataUrl = out.toDataURL("image/jpeg", q);
+      }
+      return dataUrl;
+    };
+    let dataUrl = sizeSaver
+      ? encodeScaled(860, 0.72, 0.38, 0.06)
+      : encodeScaled(1060, 0.80, 0.48, 0.07);
+    if (sizeSaver && dataUrl.length * 0.75 > 45 * 1024) {
+      dataUrl = encodeScaled(720, 0.56, 0.32, 0.06);
     }
-    if (sizeKb > 155) {
-      dataUrl = out.toDataURL("image/jpeg", 0.54);
-      sizeKb = Math.round((dataUrl.length * 0.75) / 1024);
-    }
-    return { dataUrl, sizeKb };
+    return { dataUrl, sizeKb: Math.round((dataUrl.length * 0.75) / 1024) };
   }
 
   function drawWrapped(ctx, text, x, y, maxW, lineH, maxLines = 3) {
@@ -1805,7 +1855,11 @@
         method: "POST",
         headers: authHeaders(),
         credentials: "same-origin",
-        body: JSON.stringify({ imageBase64: b.dataUrl, name: `mojaz-iraq-${b.id}` }),
+        body: JSON.stringify({
+          imageBase64: b.dataUrl,
+          name: `mojaz-iraq-${b.id}`,
+          apiKey: mj.prefs.imgbbApiKey || undefined,
+        }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.url) throw new Error(json.error || "فشل الرفع");
@@ -1821,13 +1875,33 @@
     }
   }
 
-  async function uploadAllBoards() {
+  async function uploadAllBoards(silent = false) {
     if (mj.uploadingAll) return;
     mj.uploadingAll = true;
     rerender();
     try {
-      for (const b of mj.boards) {
-        if (!b.uploadedUrl) await uploadSingleBoard(b.id);
+      const targets = mj.boards.filter((b) => isBoardEnabled(b.id) && !b.uploadedUrl);
+      await Promise.all(
+        targets.map(async (b) => {
+          try {
+            const res = await fetch("/api/mojaz/upload", {
+              method: "POST",
+              headers: authHeaders(),
+              credentials: "same-origin",
+              body: JSON.stringify({
+                imageBase64: b.dataUrl,
+                name: `mojaz-iraq-${b.id}`,
+                apiKey: mj.prefs.imgbbApiKey || undefined,
+              }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok && json.url) b.uploadedUrl = json.url;
+          } catch {}
+        }),
+      );
+      if (!silent) {
+        const upCount = mj.boards.filter((b) => isBoardEnabled(b.id) && b.uploadedUrl).length;
+        toast(upCount ? `تم رفع ${upCount} لوحات إلى imgbb ✓` : "تعذر الرفع — أضف مفتاح imgbb أو استخدم النسخ المضغوط المباشر.");
       }
     } finally {
       mj.uploadingAll = false;
@@ -1844,7 +1918,11 @@
           method: "POST",
           headers: authHeaders(),
           credentials: "same-origin",
-          body: JSON.stringify({ imageBase64: String(reader.result || ""), name: `mojaz-extra-${Date.now()}` }),
+          body: JSON.stringify({
+            imageBase64: String(reader.result || ""),
+            name: `mojaz-extra-${Date.now()}`,
+            apiKey: mj.prefs.imgbbApiKey || undefined,
+          }),
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json.url) throw new Error(json.error || "فشل الرفع");
@@ -1907,16 +1985,29 @@
     }
   }
 
-  async function copyFullRich() {
+  async function prepareFinalHtmlForCopy() {
     syncFromDom();
-    if (!mj.articleHtml) return toast("ولّد العدد أولاً.");
-    const pending = mj.boards.filter((b) => !b.uploadedUrl);
-    if (pending.length && mj.data?.capabilities?.imgbbConfigured) {
-      toast("جاري رفع اللوحات غير المرفوعة إلى imgbb قبل النسخ...");
-      await uploadAllBoards();
+    if (!mj.articleHtml) {
+      toast("ولّد العدد أولاً.");
+      return null;
     }
-    const stillPending = mj.boards.filter((b) => !b.uploadedUrl).length;
-    const finalHtml = cleanHtmlForWarEra(injectImageUrls(mj.articleHtml, true));
+    const enabled = mj.boards.filter((b) => isBoardEnabled(b.id));
+    const pending = enabled.filter((b) => !b.uploadedUrl);
+    if (pending.length && (mj.data?.capabilities?.imgbbConfigured || mj.prefs.imgbbApiKey)) {
+      toast(`جاري رفع ${pending.length} لوحات إلى imgbb قبل النسخ...`);
+      await uploadAllBoards(true);
+    }
+    const withImgs = injectImageUrls(mj.articleHtml, true, true);
+    const finalHtml = cleanHtmlForWarEra(withImgs, { allowDataFallback: true });
+    const kb = Math.max(1, Math.round(new Blob([finalHtml]).size / 1024));
+    const uploadedAll = enabled.every((b) => !!b.uploadedUrl);
+    return { finalHtml, kb, uploadedAll, count: enabled.length };
+  }
+
+  async function copyFullRich() {
+    const prep = await prepareFinalHtmlForCopy();
+    if (!prep) return;
+    const { finalHtml, kb, uploadedAll, count } = prep;
     // URL-free plain text prevents Chrome/Android from auto-linking lines into blue underlines
     const plain = htmlToPlainClean(finalHtml, true);
     const wrappedHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->${finalHtml}<!--EndFragment--></body></html>`;
@@ -1929,25 +2020,30 @@
             "text/plain": new Blob([plain], { type: "text/plain" }),
           }),
         ]);
-        toast(stillPending
-          ? `تم نسخ المقال! (تنبيه: ${stillPending} لوحات لم تُرفع إلى imgbb بعد)`
-          : "تم نسخ المقال الكامل مع الصور والألوان RTL ✓ الصقه في WarEra!");
+        toast(
+          uploadedAll
+            ? `تم النسخ الغني (${kb} KB / ${WARERA_MAX_KB} KB) مع ${count} صور وألوان ومنشن ✓`
+            : `تم النسخ الغني المضغوط (${kb} KB / ${WARERA_MAX_KB} KB) مع الصور والألوان ✓`,
+        );
         return;
       }
     } catch {}
     await copyTextFallback(finalHtml);
-    toast("تم نسخ HTML الخام النظيف (المتصفح لم يدعم النسخ الغني).");
+    toast(`تم نسخ HTML جاهز (${kb} KB / ${WARERA_MAX_KB} KB) ✓`);
   }
 
   async function copyRawHtml() {
-    syncFromDom();
-    if (!mj.articleHtml) return toast("ولّد العدد أولاً.");
-    const stillPending = mj.boards.filter((b) => !b.uploadedUrl).length;
-    const finalHtml = cleanHtmlForWarEra(injectImageUrls(mj.articleHtml, true));
-    await copyTextFallback(finalHtml);
-    toast(stillPending
-      ? `تم نسخ HTML الخام! (تنبيه: ارفع الـ ${stillPending} لوحات المتبقية لتظهر صورها)`
-      : "تم نسخ كود HTML الخام مطابق لـ WarEra RTL ✓");
+    const prep = await prepareFinalHtmlForCopy();
+    if (!prep) return;
+    const { finalHtml, kb, uploadedAll, count } = prep;
+    const ok = await copyTextFallback(finalHtml);
+    toast(
+      ok
+        ? uploadedAll
+          ? `تم نسخ HTML جاهز (${kb} KB / ${WARERA_MAX_KB} KB) مع النص وتعديلك + ${count} صور + المنشن والألوان ✓`
+          : `تم نسخ HTML جاهز مضغوط (${kb} KB / ${WARERA_MAX_KB} KB) مع النص وتعديلك والصور والألوان ✓`
+        : "تعذر النسخ إلى الحافظة",
+    );
   }
 
   async function copyPlainOnly() {
@@ -2076,9 +2172,11 @@
     });
 
     const plainWords = htmlToPlainClean(mj.articleHtml, true).split(/\s+/).filter(Boolean).length;
-    const payloadKb = Math.round(((cleanHtmlForWarEra(injectImageUrls(mj.articleHtml, true)).length) / 1024) * 10) / 10;
-    const boardsTotalKb = mj.boards.reduce((s, b) => s + (b.sizeKb || 0), 0);
-    const uploadedCount = mj.boards.filter((b) => Boolean(b.uploadedUrl)).length;
+    const enabledBoards = mj.boards.filter((b) => isBoardEnabled(b.id));
+    const finalPreviewHtml = cleanHtmlForWarEra(injectImageUrls(mj.articleHtml, true, true), { allowDataFallback: true });
+    const payloadKb = Math.max(1, Math.round((new Blob([finalPreviewHtml]).size / 1024) * 10) / 10);
+    const boardsTotalKb = enabledBoards.reduce((s, b) => s + (b.sizeKb || 0), 0);
+    const uploadedCount = enabledBoards.filter((b) => Boolean(b.uploadedUrl)).length;
 
     return `
       <div class="mj-wrap">
@@ -2142,6 +2240,7 @@
               <h3>✍️ محرر العدد والصياغة (مطابق لـ WarEra RTL)</h3>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <button type="button" class="btn-secondary" id="mj-restore-draft">↺ استرجاع مسودة</button>
+                <button type="button" class="btn-secondary" id="mj-reset-html">استعادة الأصل</button>
                 <span class="chip emerald mono">${plainWords} كلمة</span>
               </div>
             </div>
@@ -2168,7 +2267,7 @@
               </div>
 
               <div class="mj-box">
-                <span class="mj-box-lbl">الفقرات الإضافية (تُحفظ تلقائياً)</span>
+                <span class="mj-box-lbl">الفقرات الإضافية وضغط الصور (تُحفظ تلقائياً)</span>
                 <div class="mj-checks">
                   ${[
                     ["situation", "الوضع الراهن"],
@@ -2177,7 +2276,9 @@
                     ["topAlly", "أبرز دولة داعمة"],
                     ["editorNote", "كلمة المحرر"],
                   ].map(([sk, sl]) => `<label><input type="checkbox" data-mj-sec="${sk}" ${mj.prefs.sections[sk] ? "checked" : ""} /> ${sl}</label>`).join("")}
+                  <label title="ضغط الصور إلى ≤42 KB للوحة لتفادي حد 2048 KB نهائياً"><input type="checkbox" id="mj-size-saver" ${mj.prefs.sizeSaver !== false ? "checked" : ""} /> ضغط فائق (≤42KB)</label>
                 </div>
+                <input id="mj-imgbb-key" type="password" class="search-input mono" style="font-size:0.72rem;padding:4px 8px;margin-top:6px" placeholder="مفتاح imgbb المجاني (اختياري)" value="${esc(mj.prefs.imgbbApiKey || "")}" />
               </div>
 
               <div class="mj-box">
@@ -2215,14 +2316,14 @@
             ) : ""}
 
             <div class="mj-size-gauge">
-              <span>حجم المقال: <strong class="mono ${payloadKb < WARERA_MAX_KB ? "emerald-text" : "crimson-text"}">${payloadKb} KB / ${WARERA_MAX_KB} KB</strong> · اللوحات: <strong class="mono">${boardsTotalKb} KB</strong> · الصور المرفوعة: <strong class="mono ${uploadedCount === 6 ? "emerald-text" : "gold-text"}">${uploadedCount}/6</strong></span>
-              <span class="muted" style="font-size:0.72rem">${d.capabilities?.imgbbConfigured ? "✅ imgbb جاهز للرفع التلقائي" : "⚠️ أضف IMGBB_KEY لرفع الصور تلقائياً"}</span>
+              <span>حجم HTML النهائي: <strong class="mono ${payloadKb < WARERA_MAX_KB ? "emerald-text" : "crimson-text"}">${payloadKb} KB / ${WARERA_MAX_KB} KB</strong> · اللوحات المفعّلة: <strong class="mono">${enabledBoards.length}/6 (${boardsTotalKb} KB)</strong> · المرفوعة: <strong class="mono ${uploadedCount === enabledBoards.length ? "emerald-text" : "gold-text"}">${uploadedCount}/${enabledBoards.length}</strong></span>
+              <span class="muted" style="font-size:0.72rem">${d.capabilities?.imgbbConfigured || mj.prefs.imgbbApiKey ? "✅ imgbb جاهز للرفع التلقائي" : "✅ الصور تُدمج مضغوطة تلقائياً (≤42KB للوحة)"}</span>
             </div>
 
             <div class="mj-copy-bar">
-              <button type="button" class="btn-primary" id="mj-copy-rich">📋 نسخ المقال الكامل مع الصور والألوان</button>
+              <button type="button" class="btn-primary" id="mj-copy-html" ${mj.uploadingAll ? "disabled" : ""}>${mj.uploadingAll ? "⏳ جاري الرفع والنسخ..." : "📋 نسخ HTML جاهز (النص وتعديلك + الصور + المنشن + الألوان)"}</button>
+              <button type="button" class="btn-secondary" id="mj-copy-rich" ${mj.uploadingAll ? "disabled" : ""}>✨ نسخ غني (Rich Paste)</button>
               <button type="button" class="btn-secondary" id="mj-copy-title">🏷️ نسخ عنوان العدد</button>
-              <button type="button" class="btn-secondary" id="mj-copy-html">🧩 نسخ HTML خام</button>
               <button type="button" class="btn-secondary" id="mj-copy-plain">📝 نص عادي بدون صور</button>
             </div>
 
@@ -2250,7 +2351,7 @@
               </select>
             </div>
             <div id="mj-editor" class="mj-editor" contenteditable="true" dir="rtl" spellcheck="false">${mj.articleHtml ? hydrateEditorHtml(mj.articleHtml) : `<p dir="rtl" style="color:#94a3b8;text-align:center">اضغط «توليد العدد والصحف (6)» بالأعلى لبناء مقال اليوم واللوحات الصحفية فوراً.</p>`}</div>
-            <div style="font-size:0.72rem;color:var(--text-muted);margin-top:6px">💡 للّصق النظيف داخل WarEra: افتح مقالاً جديداً (وتأكد أن المؤشر ليس داخل رابط)، ثم استخدم «نسخ المقال الكامل مع الصور والألوان» ← لصق مباشر، أو الصق «HTML خام» في محرر WarEra.</div>
+            <div style="font-size:0.72rem;color:var(--text-muted);margin-top:6px">💡 للّصق النظيف داخل WarEra: افتح مسودة جديدة تماماً واضغط «نسخ HTML جاهز» — يُحفظ تعديلك من المحرر وتُدمج الصور والمنشن والألوان بدون خطوط زرقاء.</div>
           </div>
 
           <div class="panel">
@@ -2276,7 +2377,10 @@
                   <div class="mj-board-card">
                     <img src="${b.dataUrl}" alt="${esc(b.title)}" data-mj-zoom="${esc(b.id)}" />
                     <div class="mj-board-meta">
-                      <div class="mj-board-head"><span>${esc(b.tag || b.title)}</span><span class="mono" style="font-size:0.7rem;color:var(--gold-bright)">${b.sizeKb} KB</span></div>
+                      <div class="mj-board-head">
+                        <span>${esc(b.tag || b.title)}</span>
+                        <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.7rem;cursor:pointer"><input type="checkbox" data-mj-binc="${esc(b.id)}" ${isBoardEnabled(b.id) ? "checked" : ""} /> إدراج <span class="mono" style="color:var(--gold-bright)">(${b.sizeKb}KB)</span></label>
+                      </div>
                       <div style="font-size:0.8rem;font-weight:700">${esc(b.title)}</div>
                       <div class="mj-board-pos">الموضع: ${esc(b.pos)}</div>
                       <div class="mj-board-btns">
@@ -2398,6 +2502,26 @@
     root.querySelectorAll("[data-mj-sec]").forEach((chk) =>
       chk.addEventListener("change", (e) => { mj.prefs.sections[chk.dataset.mjSec] = Boolean(e.target.checked); savePrefs(); }),
     );
+    root.querySelector("#mj-size-saver")?.addEventListener("change", async (e) => {
+      mj.prefs.sizeSaver = Boolean(e.target.checked);
+      savePrefs();
+      if (mj.data && mj.boards.length) await renderAllBoards(true);
+      toast(mj.prefs.sizeSaver ? "تم تفعيل الضغط الفائق للصور (≤42 KB للوحة) ✓" : "تم التبديل للدقة العالية (~95 KB للوحة).");
+    });
+    root.querySelector("#mj-imgbb-key")?.addEventListener("change", (e) => {
+      mj.prefs.imgbbApiKey = (e.target.value || "").trim();
+      savePrefs();
+      rerender();
+      toast(mj.prefs.imgbbApiKey ? "تم حفظ مفتاح imgbb بنجاح ✓" : "تم مسح مفتاح imgbb المخصص.");
+    });
+    root.querySelectorAll("[data-mj-binc]").forEach((chk) =>
+      chk.addEventListener("change", (e) => {
+        if (!mj.prefs.includeBoards) mj.prefs.includeBoards = {};
+        mj.prefs.includeBoards[chk.dataset.mjBinc] = Boolean(e.target.checked);
+        savePrefs();
+        rerender();
+      }),
+    );
     root.querySelector("#mj-song-sel")?.addEventListener("change", (e) => { mj.prefs.songId = e.target.value; savePrefs(); rerender(); });
     root.querySelector("#mj-song-rand")?.addEventListener("click", () => {
       const pick = RADIO_SONGS[Math.floor(Math.random() * RADIO_SONGS.length)];
@@ -2416,6 +2540,14 @@
       mj.audit = runNumberAudit(mj.articleHtml);
       rerender();
       toast("تم استرجاع آخر مسودة محفوظة!");
+    });
+    root.querySelector("#mj-reset-html")?.addEventListener("click", () => {
+      if (!mj.data) return;
+      mj.articleHtml = buildDeterministicArticle();
+      mj.audit = runNumberAudit(mj.articleHtml);
+      saveJson(DRAFT_KEY, { html: mj.articleHtml, date: mj.selectedDate, at: Date.now() });
+      rerender();
+      toast("تمت استعادة النص الأصلي للعدد ✓");
     });
 
     root.querySelector("#mj-issue-num")?.addEventListener("change", (e) => {
