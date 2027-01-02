@@ -972,6 +972,14 @@
   function renderPhase4Tab() {
     let view = "";
     if (p4.sub === "news") view = renderNewsView();
+    else if (p4.sub === "mojaz") {
+      window.Mojaz?.configure?.({ rerender, showToast: p4.helpers.showToast });
+      view = window.Mojaz?.renderSection?.() || `<div class="panel">جاري تحميل استوديو الموجز...</div>`;
+    }
+    else if (p4.sub === "weekly") {
+      window.WeeklyReport?.configure?.({ rerender, showToast: p4.helpers.showToast });
+      view = window.WeeklyReport?.renderSection?.() || `<div class="panel">جاري تحميل التقرير الحربي الأسبوعي...</div>`;
+    }
     else if (p4.sub === "companies") view = renderCompaniesView();
     else if (p4.sub === "optimizer") view = renderOptimizerView();
     else if (p4.sub === "workers") view = window.Phase6?.renderWorkersSection?.() || "";
@@ -983,6 +991,8 @@
       <div class="p4-toolbar">
         <div class="p4-subtabs">
           <button type="button" class="p4-subtab ${p4.sub === "news" ? "active" : ""}" data-p4-sub="news">📰 الأخبار</button>
+          <button type="button" class="p4-subtab ${p4.sub === "mojaz" ? "active" : ""}" data-p4-sub="mojaz">🔒 الموجز اليومي (إعلام)</button>
+          <button type="button" class="p4-subtab ${p4.sub === "weekly" ? "active" : ""}" data-p4-sub="weekly">🔒 التقرير الأسبوعي (إعلام)</button>
           <button type="button" class="p4-subtab ${p4.sub === "companies" ? "active" : ""}" data-p4-sub="companies">🏭 شركات المواطنين</button>
           <button type="button" class="p4-subtab ${p4.sub === "optimizer" ? "active" : ""}" data-p4-sub="optimizer">⚙️ مُحسّن العمال</button>
           <button type="button" class="p4-subtab ${p4.sub === "workers" ? "active" : ""}" data-p4-sub="workers">👷 موزّع العمال والمطارق</button>
@@ -1004,6 +1014,14 @@
       }),
     );
 
+    if (p4.sub === "mojaz") {
+      window.Mojaz?.configure?.({ rerender, showToast: p4.helpers.showToast });
+      window.Mojaz?.bindDynamic?.(root);
+    }
+    if (p4.sub === "weekly") {
+      window.WeeklyReport?.configure?.({ rerender, showToast: p4.helpers.showToast });
+      window.WeeklyReport?.bindDynamic?.(root);
+    }
     if (["workers", "writer"].includes(p4.sub)) {
       window.Phase6?.bindEvents?.(root);
     }

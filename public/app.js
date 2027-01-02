@@ -981,13 +981,14 @@
 
       <div class="subtabs">
         <button type="button" class="subtab ${sub === "pasta" ? "active" : ""}" data-sub="pasta">تحالف ${esc(d.alliance.name)} (${d.alliance.memberCount})</button>
+        <button type="button" class="subtab ${sub === "intel" ? "active" : ""}" data-sub="intel">🧠 استخبارات التحالف</button>
         <button type="button" class="subtab ${sub === "mpp" ? "active" : ""}" data-sub="mpp">🕸️ شبكة الدفاع المشترك (MPP)</button>
         <button type="button" class="subtab ${sub === "allies" ? "active" : ""}" data-sub="allies">الدول الحليفة (${d.allies.length})</button>
         <button type="button" class="subtab ${sub === "pacts" ? "active" : ""}" data-sub="pacts">دفاع مشترك (${d.defensivePacts.length})</button>
         <button type="button" class="subtab ${sub === "wars" ? "active" : ""}" data-sub="wars">حروب نشطة (${d.warsWith.length})</button>
       </div>
 
-      ${sub === "mpp" ? (window.SkoPack?.renderMppSection?.() || `<div class="panel">جاري تحميل شبكة MPP...</div>`) : `
+      ${sub === "intel" ? (window.SkoPack?.renderAllianceIntelSection?.() || `<div class="panel">جاري تحميل استخبارات التحالف...</div>`) : sub === "mpp" ? (window.SkoPack?.renderMppSection?.() || `<div class="panel">جاري تحميل شبكة MPP...</div>`) : `
       <div class="controls">
         <input id="country-search" class="search-input" type="search" placeholder="ابحث باسم الدولة..." value="${esc(state.countrySearch)}" />
       </div>

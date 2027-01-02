@@ -81,6 +81,13 @@
     globalPartyErr: "",
     globalPartyResults: [],
 
+    intel: null,
+    intelCountry: "",
+    intelLoading: false,
+    intelErr: "",
+    intelView: "cohesion", // cohesion | matrix | resources
+    intelResSort: "totalLevels", // totalLevels | coal | lithium | gold | rareEarths | diamonds | uranium
+
     fire: {
       countryOrder: true,   // +10%
       muOrder: true,        // +10%
@@ -275,6 +282,293 @@
             </div>
           `).join("")}
         </div>
+      </div>`;
+  }
+
+  /* ===================== 1B) ALLIANCE INTELLIGENCE (COHESION · MATRIX · RESOURCES) ===================== */
+  async function fetchAllianceIntel(force = false) {
+    const cc = getCountryCode();
+    if (sko.intelLoading) return;
+    sko.intelLoading = true;
+    sko.intelErr = "";
+    sko.cfg.rerender();
+    try {
+      const res = await fetch(`/api/alliance-intel?country=${encodeURIComponent(cc)}${force ? "&refresh=1" : ""}`, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+      sko.intel = data;
+      sko.intelCountry = cc;
+    } catch (e) {
+      sko.intelErr = e.message || "تعذر جلب استخبارات التحالف.";
+    } finally {
+      sko.intelLoading = false;
+      sko.cfg.rerender();
+    }
+  }
+
+  function renderAllianceIntelSection() {
+    const cc = getCountryCode();
+    if ((!sko.intel || sko.intelCountry !== cc) && !sko.intelLoading && !sko.intelErr) {
+      fetchAllianceIntel(false);
+    }
+    if (sko.intelLoading && (!sko.intel || sko.intelCountry !== cc)) {
+      return `<div class="panel" style="text-align:center;padding:30px"><div class="spinner" style="margin:0 auto 10px"></div><p>جاري تحليل تماسك التحالف، مصفوفة «من يشيل من؟»، الموارد الاستراتيجية، والتحويلات المالية من WarEra...</p></div>`;
+    }
+    if (sko.intelErr && (!sko.intel || sko.intelCountry !== cc)) {
+      return `<div class="panel" style="text-align:center"><p class="crimson-text">${esc(sko.intelErr)}</p><button type="button" class="btn-primary" id="sko-intel-refresh">إعادة المحاولة</button></div>`;
+    }
+    const d = sko.intel;
+    if (!d) return "";
+    const coh = d.cohesion || {};
+    const tot = Math.max(1, Number(coh.totalBattleDmg || 0));
+    const ownPct = Math.round((Number(coh.ownWarsDmg || 0) / tot) * 1000) / 10;
+    const alPct = Math.round((Number(coh.alliedHelpDmg || 0) / tot) * 1000) / 10;
+    const othPct = Math.round((Number(coh.otherWarsDmg || 0) / tot) * 1000) / 10;
+    const agPct = Math.round((Number(coh.againstAlliesDmg || 0) / tot) * 1000) / 10;
+
+    const myResRow = (d.strategicResources?.byAlliance || []).find((a) => a.isOurs);
+    const view = sko.intelView || "cohesion";
+    const resKeys = d.strategicResources?.keys || [];
+    const resSort = sko.intelResSort || "totalLevels";
+    const sortedAlliances = [...(d.strategicResources?.byAlliance || [])].sort((a, b) => {
+      if (resSort === "totalLevels") return (b.totalLevels - a.totalLevels) || (b.totalCopies - a.totalCopies);
+      const ac = a.resources?.[resSort]?.copies || 0;
+      const bc = b.resources?.[resSort]?.copies || 0;
+      return (bc - ac) || (b.totalLevels - a.totalLevels);
+    });
+
+    const wcw = d.whoCarriesWhom || {};
+    const mMembers = wcw.matrixMembers || [];
+    const mRows = wcw.matrixRows || [];
+    const tagMap = {
+      carrier: `<span class="sko-tag-carrier">يعطي أكثر مما يأخذ</span>`,
+      supported: `<span class="sko-tag-supported">يعتمد على الحلفاء</span>`,
+      balanced: `<span class="sko-tag-balanced">متوازن</span>`,
+      solo: `<span class="muted" style="font-size:0.68rem">قتال منفرد</span>`,
+    };
+
+    const flagMini = (c) => `<img class="sko-flag-xs" src="${flagUrl(c?.code)}" alt="${esc(c?.name || "")}" />`;
+
+    return `
+      <div class="sko-mpp-kpis">
+        <div class="sko-kpi-card">
+          <span>تماسك الدامج داخل التحالف</span>
+          <strong class="mono emerald-text">${coh.battleCohesionPct ?? 0}%</strong>
+          <small>حروبنا + مساعدة الحلفاء (${fmtShort(coh.totalBattleDmg || 0)})</small>
+        </div>
+        <div class="sko-kpi-card">
+          <span>تحويلات الخزينة الداخلية</span>
+          <strong class="mono gold-text">${coh.transfersKeptInsidePct != null ? `${coh.transfersKeptInsidePct}%` : "—"}</strong>
+          <small>داخل: $${fmtShort(coh.transfersInside || 0)} · خارج: $${fmtShort(coh.transfersToOutside || 0)}</small>
+        </div>
+        <div class="sko-kpi-card">
+          <span>الموارد الاستراتيجية (${esc(d.alliance?.name || "")})</span>
+          <strong class="mono" style="color:#38bdf8">${myResRow ? `${myResRow.totalLevels} / 18` : "0 / 18"}</strong>
+          <small>${myResRow ? `${myResRow.totalCopies} نسخة بيد أعضاء التحالف` : "لا توجد نسخ مسجلة"}</small>
+        </div>
+        <div class="sko-kpi-card">
+          <span>نطاق الرصد المباشر</span>
+          <strong class="mono">${fmt(d.sample?.battlesScanned || 0)} معركة</strong>
+          <small>${fmt(d.sample?.battlesInvolvingOurs || 0)} تشمل تحالفنا · ${fmt(d.sample?.transfersScanned || 0)} تحويل</small>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:14px">
+        <div class="panel-head">
+          <h3>🧠 استخبارات التحالف — ${esc(d.alliance?.name || d.root?.name)}</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn-secondary" id="sko-intel-copy">📋 نسخ الملخص لديسكورد</button>
+            <button type="button" class="btn-secondary" id="sko-intel-refresh">🔄 تحديث</button>
+          </div>
+        </div>
+        <div class="p1-chip-row" style="margin-bottom:12px">
+          <button type="button" class="p1-chip ${view === "cohesion" ? "active" : ""}" data-sko-iview="cohesion">🧭 التماسك والتكتلات والأعداء</button>
+          <button type="button" class="p1-chip ${view === "matrix" ? "active" : ""}" data-sko-iview="matrix">⚖️ من يشيل من؟ (المصفوفة)</button>
+          <button type="button" class="p1-chip ${view === "resources" ? "active" : ""}" data-sko-iview="resources">💎 الموارد الاستراتيجية (18 مستوى)</button>
+        </div>
+
+        ${view === "cohesion" ? `
+          <div style="margin-bottom:14px">
+            <strong style="font-size:0.86rem">توزيع دامج أعضاء تحالف ${esc(d.alliance?.name || "")} في آخر ${fmt(d.sample?.battlesScanned || 0)} معركة</strong>
+            <div class="sko-intel-bar" role="img" aria-label="توزيع الدامج">
+              <span class="sko-seg-own" style="width:${ownPct}%" title="حروب الدولة نفسها: ${ownPct}%"></span>
+              <span class="sko-seg-allied" style="width:${alPct}%" title="مساعدة الحلفاء: ${alPct}%"></span>
+              <span class="sko-seg-other" style="width:${othPct}%" title="حروب خارجية: ${othPct}%"></span>
+              <span class="sko-seg-against" style="width:${agPct}%" title="ضد الحلفاء: ${agPct}%"></span>
+            </div>
+            <div class="sko-intel-legend">
+              <span><i class="sko-mpp-dot" style="background:#22c55e"></i>حروب الدولة نفسها: <strong class="mono">${ownPct}%</strong> (${fmtShort(coh.ownWarsDmg || 0)})</span>
+              <span><i class="sko-mpp-dot" style="background:#f0c65f"></i>مساعدة الحلفاء: <strong class="mono">${alPct}%</strong> (${fmtShort(coh.alliedHelpDmg || 0)})</span>
+              <span><i class="sko-mpp-dot" style="background:#64748b"></i>حروب خارجية: <strong class="mono">${othPct}%</strong> (${fmtShort(coh.otherWarsDmg || 0)})</span>
+              <span><i class="sko-mpp-dot" style="background:#ef4444"></i>ضد الحلفاء: <strong class="mono">${agPct}%</strong> (${fmtShort(coh.againstAlliesDmg || 0)})</span>
+            </div>
+          </div>
+
+          <h4 style="margin:12px 0 6px;font-size:0.88rem">⚔️ التكتلات الفعلية — من يقاتل معنا ومن ضدنا</h4>
+          ${(d.allianceTies || []).length ? `
+            <div class="sko-party-table-wrap">
+              <table class="sko-party-table">
+                <thead><tr><th>التحالف</th><th>الأعضاء</th><th>قاتل معنا</th><th>قاتل ضدنا</th><th>دفاع مشترك</th><th>أعداء لدودون</th></tr></thead>
+                <tbody>
+                  ${d.allianceTies.map((t) => `
+                    <tr>
+                      <td><strong>${esc(t.name)}</strong></td>
+                      <td class="mono">${fmt(t.memberCount)}</td>
+                      <td class="mono emerald-text">${t.togetherDmg ? fmtShort(t.togetherDmg) : "—"}</td>
+                      <td class="mono crimson-text">${t.againstDmg ? fmtShort(t.againstDmg) : "—"}</td>
+                      <td class="mono gold-text">${t.pactsCount || "—"}</td>
+                      <td class="mono" style="color:${t.swornCount ? "#f87171" : "var(--text-muted)"}">${t.swornCount || "—"}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : `<p class="muted" style="font-size:0.8rem">لا توجد اشتباكات مسجّلة مع تحالفات أخرى ضمن آخر معارك.</p>`}
+
+          <h4 style="margin:14px 0 6px;font-size:0.88rem">💢 الأعداء اللدودون (Sworn Enemies)</h4>
+          <div class="sko-pair-grid">
+            ${(d.swornEnemies || []).length ? d.swornEnemies.slice(0, 12).map((se) => `
+              <div class="sko-pair-card ${se.involvingOurs ? "enemy" : ""}">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                  <span>${flagMini(se.from)} <strong>${esc(se.from.name)}</strong> ← ${flagMini(se.to)} <strong>${esc(se.to.name)}</strong></span>
+                  ${se.involvingOurs ? `<span class="chip crimson" style="font-size:0.62rem">يشمل تحالفنا</span>` : ""}
+                </div>
+                <div style="font-size:0.69rem;color:var(--text-muted);margin-top:3px">${esc(se.fromAlliance)} ضد ${esc(se.toAlliance)}</div>
+              </div>
+            `).join("") : `<div class="muted" style="font-size:0.8rem">لا توجد عداوات لدودة مسجلة حالياً.</div>`}
+          </div>
+
+          <h4 style="margin:14px 0 6px;font-size:0.88rem">💸 أحدث التحويلات المالية بين الخزائن (شملت تحالفنا)</h4>
+          <div class="sko-pair-grid">
+            ${(coh.recentTransfers || []).length ? coh.recentTransfers.map((tx) => `
+              <div class="sko-pair-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                  <span>${flagMini(tx.from)} ${esc(tx.from.code.toUpperCase())} ← ${flagMini(tx.to)} ${esc(tx.to.code.toUpperCase())}</span>
+                  <strong class="mono ${tx.inside ? "emerald-text" : "gold-text"}">$${fmtShort(tx.money)}</strong>
+                </div>
+                <div style="font-size:0.68rem;color:var(--text-muted);margin-top:3px">${tx.inside ? "✅ داخل التحالف" : "↗ خارج التحالف"}</div>
+              </div>
+            `).join("") : `<div class="muted" style="font-size:0.8rem">لا توجد تحويلات خزينة حديثة تشمل أعضاء التحالف ضمن آخر 200 تحويل.</div>`}
+          </div>
+        ` : ""}
+
+        ${view === "matrix" ? `
+          <p class="muted" style="font-size:0.79rem;margin:0 0 10px">يقيس لكل دولة عضو داخل <strong>${esc(d.alliance?.name || "")}</strong> نسبة ما أعطته لدول التحالف في معاركها مقابل ما استلمته من دعم الحلفاء.</p>
+          ${(wcw.members || []).length ? `
+            <div class="sko-party-table-wrap">
+              <table class="sko-party-table">
+                <thead><tr><th>الدولة</th><th>إجمالي الدامج</th><th>أعطت للحلفاء</th><th>استلمت من الحلفاء</th><th>الصافي</th><th>التصنيف</th></tr></thead>
+                <tbody>
+                  ${wcw.members.map((m) => `
+                    <tr>
+                      <td>${flagMini(m)} <strong>${esc(m.name)}</strong></td>
+                      <td class="mono">${fmtShort(m.outDmg)}</td>
+                      <td class="mono gold-text">${fmtShort(m.givesDmg)} <small>(${m.givesPct}%)</small></td>
+                      <td class="mono" style="color:#38bdf8">${fmtShort(m.getsDmg)} <small>(${m.getsPct}%)</small></td>
+                      <td class="mono ${m.netDmg >= 0 ? "emerald-text" : "crimson-text"}">${m.netDmg >= 0 ? "+" : ""}${fmtShort(m.netDmg)}</td>
+                      <td>${tagMap[m.tag] || tagMap.solo}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : `<p class="muted" style="font-size:0.8rem">لا توجد معارك مشتركة بين أعضاء التحالف ضمن العيّنة الحالية.</p>`}
+
+          ${mRows.length >= 2 ? `
+            <h4 style="margin:14px 0 4px;font-size:0.86rem">🔥 مصفوفة «من يشيل من؟» (الصف يعطي ← العمود يستلم)</h4>
+            <div class="sko-matrix-wrap">
+              <table class="sko-matrix-table">
+                <thead>
+                  <tr>
+                    <th>المانح \\ المستلم</th>
+                    ${mMembers.map((c) => `<th title="${esc(c.name)}"><img src="${flagUrl(c.code)}" alt="${esc(c.code)}" /><div>${esc(c.code.toUpperCase())}</div></th>`).join("")}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${mRows.map((r) => `
+                    <tr>
+                      <td class="sko-m-row"><img src="${flagUrl(r.code)}" alt="${esc(r.code)}" /> ${esc(r.code.toUpperCase())}</td>
+                      ${r.cells.map((cell) => {
+                        if (cell.self) return `<td class="sko-m-self">—</td>`;
+                        if (!cell.dmg) return `<td class="muted">·</td>`;
+                        const alpha = Math.min(0.68, 0.14 + (cell.pct / 100) * 0.6);
+                        return `<td class="mono" style="background:rgba(34,197,94,${alpha.toFixed(2)});color:#fff" title="${fmtShort(cell.dmg)} دامج (${cell.pct}%)"><strong>${cell.pct}%</strong><div style="font-size:0.62rem;opacity:0.9">${fmtShort(cell.dmg)}</div></td>`;
+                      }).join("")}
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : ""}
+
+          ${(wcw.oneSidedPairs || []).length ? `
+            <h4 style="margin:14px 0 4px;font-size:0.86rem">📌 أكبر ثنائيات الدعم داخل التحالف</h4>
+            <div class="sko-pair-grid">
+              ${wcw.oneSidedPairs.slice(0, 10).map((p) => `
+                <div class="sko-pair-card">
+                  <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
+                    <span>${flagMini(p.from)} <strong>${esc(p.from.code.toUpperCase())}</strong> ← ${flagMini(p.to)} <strong>${esc(p.to.code.toUpperCase())}</strong></span>
+                    <strong class="mono emerald-text">${fmtShort(p.damage)}</strong>
+                  </div>
+                  <div style="font-size:0.69rem;color:var(--text-muted);margin-top:3px">${p.shareOfFromPct}% من دامج ${esc(p.from.code.toUpperCase())} · رد الدعم: <span class="mono">${p.backDamage ? fmtShort(p.backDamage) : "0"}</span></div>
+                </div>
+              `).join("")}
+            </div>
+          ` : ""}
+        ` : ""}
+
+        ${view === "resources" ? `
+          <h4 style="margin:0 0 8px;font-size:0.88rem">حصة تحالف ${esc(d.alliance?.name || "")} من الموارد الاستراتيجية الستة</h4>
+          <div class="sko-res-grid">
+            ${(d.strategicResources?.myBreakdown || []).map((r) => `
+              <div class="sko-res-card lvl-${r.level}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <strong style="font-size:0.84rem">${r.icon} ${esc(r.label)}</strong>
+                  <span class="sko-res-lvl l${r.level} mono">L${r.level}/3</span>
+                </div>
+                <div style="font-size:0.72rem;color:var(--text-muted);margin:4px 0">${r.copies} نسخة مملوكة للأعضاء</div>
+                <div class="sko-flag-cloud">
+                  ${r.holders.length ? r.holders.slice(0, 8).map((h) => `<span class="sko-flag-pill"><img src="${flagUrl(h.code)}" alt="${esc(h.name)}" />${esc(h.code.toUpperCase())}${h.copies > 1 ? ` ×${h.copies}` : ""}</span>`).join("") : `<span class="muted" style="font-size:0.69rem">غير مملوك</span>`}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <h4 style="margin:0;font-size:0.88rem">ترتيب التحالفات العالمية بالموارد (من أصل 18 مستوى)</h4>
+          </div>
+          <div class="p1-chip-row" style="margin-bottom:10px">
+            <button type="button" class="p1-chip ${resSort === "totalLevels" ? "active" : ""}" data-sko-rsort="totalLevels">الإجمالي (18)</button>
+            ${resKeys.map((rk) => `<button type="button" class="p1-chip ${resSort === rk.key ? "active" : ""}" data-sko-rsort="${esc(rk.key)}">${rk.icon} ${esc(rk.label)}</button>`).join("")}
+          </div>
+          <div class="sko-party-table-wrap">
+            <table class="sko-party-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>التحالف</th>
+                  <th>المستويات</th>
+                  <th>النسخ</th>
+                  ${resKeys.map((rk) => `<th title="${esc(rk.label)}">${rk.icon}</th>`).join("")}
+                </tr>
+              </thead>
+              <tbody>
+                ${sortedAlliances.map((a, i) => `
+                  <tr style="${a.isOurs ? "background:rgba(212,165,58,0.12)" : ""}">
+                    <td class="mono">${i + 1}</td>
+                    <td><strong>${a.isOurs ? "⭐ " : ""}${esc(a.name)}</strong> <small class="muted">(${a.memberCount})</small></td>
+                    <td class="mono gold-text"><strong>${a.totalLevels}/18</strong></td>
+                    <td class="mono">${a.totalCopies}</td>
+                    ${resKeys.map((rk) => {
+                      const info = a.resources?.[rk.key] || { copies: 0, level: 0 };
+                      return `<td class="mono"><span class="sko-res-lvl l${info.level}" title="${info.copies} نسخة">L${info.level}</span></td>`;
+                    }).join("")}
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        ` : ""}
       </div>`;
   }
 
@@ -927,6 +1221,31 @@
         sko.cfg.rerender();
       });
     });
+
+    root.querySelector("#sko-intel-refresh")?.addEventListener("click", () => fetchAllianceIntel(true));
+    root.querySelector("#sko-intel-copy")?.addEventListener("click", () => {
+      const d = sko.intel;
+      if (!d) return;
+      const coh = d.cohesion || {};
+      const myRes = (d.strategicResources?.byAlliance || []).find((a) => a.isOurs);
+      const topCarriers = (d.whoCarriesWhom?.members || []).filter((m) => m.tag === "carrier").slice(0, 4).map((m) => `${m.name} (+${fmtShort(m.netDmg)})`).join("، ");
+      const txt = [
+        `🧠 **استخبارات تحالف ${d.alliance?.name || d.root?.name}**`,
+        `• تماسك الدامج: **${coh.battleCohesionPct ?? 0}%** (حروبنا: \`${fmtShort(coh.ownWarsDmg || 0)}\` | مساعدة الحلفاء: \`${fmtShort(coh.alliedHelpDmg || 0)}\` | ضد الحلفاء: \`${fmtShort(coh.againstAlliesDmg || 0)}\`)`,
+        coh.transfersKeptInsidePct != null ? `• تحويلات الخزينة داخل التحالف: **${coh.transfersKeptInsidePct}%** ($${fmtShort(coh.transfersInside || 0)})` : "",
+        `• الموارد الاستراتيجية: **${myRes ? `${myRes.totalLevels}/18` : "0/18"}** (${myRes?.totalCopies || 0} نسخة)`,
+        topCarriers ? `• أبرز الداعمين (يعطي أكثر مما يأخذ): ${topCarriers}` : "",
+        `• نطاق الرصد: ${d.sample?.battlesScanned || 0} معركة حديثة`,
+        `🔗 موقع العراق (7ayawi)`,
+      ].filter(Boolean).join("\n");
+      copyText(txt, "تم نسخ ملخص استخبارات التحالف لديسكورد!");
+    });
+    root.querySelectorAll("[data-sko-iview]").forEach((b) => {
+      b.addEventListener("click", () => { sko.intelView = b.dataset.skoIview; sko.cfg.rerender(); });
+    });
+    root.querySelectorAll("[data-sko-rsort]").forEach((b) => {
+      b.addEventListener("click", () => { sko.intelResSort = b.dataset.skoRsort; sko.cfg.rerender(); });
+    });
   }
 
   window.SkoPack = {
@@ -935,6 +1254,7 @@
       mountMoreMenu();
     },
     renderMppSection,
+    renderAllianceIntelSection,
     renderPartiesSection,
     renderFirepowerBar,
     openReportPackagerModal,
